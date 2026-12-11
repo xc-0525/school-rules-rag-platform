@@ -12,7 +12,7 @@ services:
     # 覆盖 command 会整体替换，基础参数必须重写一遍
     command:
       - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_general_ci
+      - --collation-server=utf8mb4_0900_ai_ci
       - --innodb-buffer-pool-size=128M
       - --performance-schema=OFF
       - --max-connections=60

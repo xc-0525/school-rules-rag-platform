@@ -7,7 +7,7 @@
 数据全部来自现有表（feedback / messages / users），只新增一张 `unmatched_marks`
 保存处理标记；不改 messages 结构。
 
-MySQL 5.5 兼容：不使用窗口函数，聚合在应用层完成（数据量小），
+聚合在应用层完成（数据量小），不依赖窗口函数；
 「同一会话中该回答之前的最后一条用户提问」用相关子查询取。
 """
 
@@ -386,9 +386,9 @@ def mark_unmatched(
             text(
                 "INSERT INTO unmatched_marks "
                 "(query_hash, query_text, status, remark, handler_id, created_at, updated_at) "
-                "VALUES (:hash, :text, :status, :remark, :actor, :now, :now) "
-                "ON DUPLICATE KEY UPDATE status = VALUES(status), remark = VALUES(remark), "
-                "handler_id = VALUES(handler_id), updated_at = VALUES(updated_at)"
+                "VALUES (:hash, :text, :status, :remark, :actor, :now, :now) AS incoming "
+                "ON DUPLICATE KEY UPDATE status = incoming.status, remark = incoming.remark, "
+                "handler_id = incoming.handler_id, updated_at = incoming.updated_at"
             ),
             {
                 "hash": digest,

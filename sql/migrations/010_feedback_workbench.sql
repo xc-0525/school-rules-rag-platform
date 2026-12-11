@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS unmatched_marks (
   created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at   DATETIME     NULL DEFAULT NULL,
   PRIMARY KEY (query_hash)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='未命中问题处理标记';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='未命中问题处理标记';

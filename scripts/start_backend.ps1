@@ -5,7 +5,7 @@
 # If a virtualenv is active, "python" would resolve to the venv and fail.
 #
 # Prerequisites:
-#   1) MySQL service running, database school_rules_rag created (sql/init_mysql.sql)
+#   1) MySQL 8.0 service (MySQL80) running, database school_rules_rag created (sql/init_mysql.sql)
 #   2) Neo4j running: powershell -ExecutionPolicy Bypass -File .\scripts\start_neo4j.ps1
 #   3) rules ingested once (backend stopped): cd backend; python scripts/ingest_rules.py --dir ../rules --reset
 #

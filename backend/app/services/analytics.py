@@ -6,7 +6,7 @@
 - 效率：messages.latency_ms、tool_call_logs.success
 - 内容：未命中 Top（复用 feedback_admin 的聚合口径）
 
-MySQL 5.5 兼容：无窗口函数，P50/P95 用 `ORDER BY ... LIMIT 1 OFFSET n`，
+分位数用 `ORDER BY ... LIMIT 1 OFFSET n` 计算，不依赖窗口函数；
 趋势用 GROUP BY DATE()，缺失日期在应用层补齐。
 
 进程内 60 秒缓存：答辩现场反复刷新不会把库拖慢。

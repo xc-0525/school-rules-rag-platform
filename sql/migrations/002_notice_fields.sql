@@ -3,7 +3,7 @@
 -- 背景：announcements 表原本只有 title/content/is_pinned/status，
 -- 停水停电这类公告必须能"自动过期"，否则三天后还挂在列表上比不显示更糟。
 --
--- 执行（MySQL 5.5 不支持 ADD COLUMN IF NOT EXISTS，重复执行请先跑
+-- 执行（MySQL 8.0 不支持 ADD COLUMN IF NOT EXISTS，重复执行请先跑
 -- scripts/apply_notice_migration.py，它会先查 information_schema 再决定是否执行）：
 --   mysql -uroot school_rules_rag < sql/migrations/002_notice_fields.sql
 

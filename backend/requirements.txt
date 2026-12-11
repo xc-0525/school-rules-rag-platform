@@ -11,6 +11,8 @@ python-dotenv>=1.0.0
 # ---- v2 正式工程（backend/app） ----
 sqlalchemy>=2.0.0
 pymysql>=1.1.0
+# MySQL 8.0 默认 caching_sha2_password 认证（非空密码时 pymysql 必需）
+cryptography>=42.0.0
 qdrant-client>=1.7.0
 neo4j>=5.0.0
 

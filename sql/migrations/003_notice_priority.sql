@@ -5,7 +5,7 @@
 -- priority='urgent' 且 is_pinned=1 的已发布公告会出现在登录后的顶部横幅，
 -- 学生可点 × 关闭（前端记录，公告板块仍然可见）。
 --
--- MySQL 5.5 不支持 ADD COLUMN IF NOT EXISTS，重复执行请先跑
+-- MySQL 8.0 不支持 ADD COLUMN IF NOT EXISTS，重复执行请先跑
 -- scripts/apply_notice_migration.py，它会先查 information_schema 再决定是否执行：
 --   mysql -uroot school_rules_rag < sql/migrations/003_notice_priority.sql
 

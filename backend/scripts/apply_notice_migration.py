@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """应用公告模块的字段迁移（幂等）。
 
-MySQL 5.5 不支持 `ADD COLUMN IF NOT EXISTS`，直接跑 .sql 重复执行会报错。
+MySQL 8.0 不支持 `ADD COLUMN IF NOT EXISTS`，直接跑 .sql 重复执行会报错。
 这里先查 information_schema，缺哪列补哪列，可以反复执行。
 
 用法：

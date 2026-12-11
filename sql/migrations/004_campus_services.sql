@@ -1,8 +1,8 @@
 -- 校园服务模块：报修 / 图书馆预约 / 失物招领
 --
 -- 三张独立表（不与 tickets 混用：状态机、限流、字段均不同，见 docs/campus-modules.md）。
--- MySQL 5.5 兼容：无 IF NOT EXISTS 的列级写法问题——本文件全部用
--- CREATE TABLE IF NOT EXISTS，可重复执行；也可跑 scripts/apply_campus_service_migration.py。
+-- 本文件全部用 CREATE TABLE IF NOT EXISTS，可重复执行；
+-- 也可跑 scripts/apply_campus_service_migration.py。
 --   mysql -uroot school_rules_rag < sql/migrations/004_campus_services.sql
 
 -- 1) 寝室报修：pending → processing → completed；pending/processing 可 closed

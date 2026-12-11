@@ -11,7 +11,8 @@
 > 本轮回归修复（降级缓存、缓存失效、Neo4j 预检与回滚、引用校验、启动脚本解释器、driver 复用）。
 > 当前 **308 项自动化用例（307 通过、1 项按环境跳过）**；前端设计见 [`frontend-design.md`](frontend-design.md)。
 > 目标：1 周内交付可现场演示的课程答辩系统，之后平滑扩展为正常平台。
-> 注意：MySQL 暂不升级（5.5.11 → 8.0），脚本已兼容两者；升级安排在答辩后。
+> 注意：本机 MySQL 已于 2026-12-11 从 5.5.11 升级到 8.0.44，排序规则统一 utf8mb4_0900_ai_ci；
+> 旧 5.5 服务（服务名 MySQL）保留但设为手动启动，仅作回滚用。
 
 ## 0. 本机开发环境复用（公网部署见 Docker Compose）
 
@@ -24,7 +25,7 @@
 | Qdrant | `qdrant-client` 本地嵌入式模式 | `QdrantClient(path=backend/data/qdrant)`，数据落盘 | ✅ 建集合、写入、语义检索通过 |
 | BGE-small-zh | `G:\ai-models\hf\hub\models--BAAI--bge-small-zh-v1.5\snapshots\7999e1d...` | `EMBEDDING_MODEL_PATH` 指向该目录，零下载 | ✅ 512 维，冷启动加载约 2~3 分钟，之后单次检索约 0.05s |
 | Neo4j | `G:\neo4j` · 5.26.30 · `auth_enabled=false` | `scripts/start_neo4j.ps1` 使用本机 Java17 启动 | ✅ 已灌入样例手册：1 文档 / 8 章节 / 26 条款 / 7 主题 / 74 关系 |
-| MySQL | 本机服务 5.5.11，root 无密码 | `MYSQL_URL` + `school_rules_rag` 库（`sql/init_mysql.sql`） | ✅ 11 张表 + 种子数据（admin/student、6 标签、2 公告） |
+| MySQL | 本机服务 MySQL80 · 8.0.44 · root 无密码 | `MYSQL_URL` + `school_rules_rag` 库（`sql/init_mysql.sql` + 迁移） | ✅ 16 张表 + 种子数据（账号由 `seed_users.py` 生成、6 标签、2 公告） |
 
 > 注意：`backend/data/` 已加入 `.gitignore`；没有改动你原来 `G:\智能体学习\qdrant_data` 里的课程数据。
 

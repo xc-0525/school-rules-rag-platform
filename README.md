@@ -16,7 +16,7 @@
 
 ---
 
-## 📌 当前进度（2026-11-08 更新）
+## 📌 当前进度（2026-12-11 更新）
 
 > **两套可运行版本**：
 > 1. **极简版** [`backend/main.py`](backend/main.py)：单文件 MVP，Mock 双 Agent + DeepSeek 流式，40 项冒烟检查通过；
@@ -41,7 +41,7 @@
 | 运营看板（N-24） | ✅ 提问量/活跃/拒答率/点赞率/P50-P95 + 未命中 Top，60 秒缓存 | [`backend/app/services/analytics.py`](backend/app/services/analytics.py) |
 | 身份画像（N-20） | ✅ 本科/专科口径分流；检索按文档适用对象过滤；未设置不硬猜 | [`backend/app/services/profile.py`](backend/app/services/profile.py) |
 | Docker 公网部署 | 🟡 Dockerfile ×2 + Compose + 部署文档已就绪；配置已通过 `docker compose config` 校验，待启动 Docker daemon 做镜像构建实测 | [`docker-compose.yml`](docker-compose.yml) · [`docs/deploy-public.md`](docs/deploy-public.md) |
-| 数据库建表脚本 | ✅ 已补齐，兼容 MySQL 5.5 / 8.0 | [`sql/init_mysql.sql`](sql/init_mysql.sql) |
+| 数据库建表脚本 | ✅ 已补齐，MySQL 8.0（11 基础表 + 5 迁移表，8.0.44 实测） | [`sql/init_mysql.sql`](sql/init_mysql.sql) |
 
 **答辩演示启动顺序**：
 
@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
 
 > 手动启动：`cd backend; uvicorn app.main:app --port 8000`（默认 mock 模式，秒起，适合离线兜底）。
 > 实际演示用 `start_backend.ps1` 时会自动设置 `AUTH_REQUIRED=1`（所有业务接口需带 Bearer token）。
-> 当前测试：**351 项自动化用例，349 项通过、2 项按环境跳过**（图引擎 + SSE + MySQL 落库/历史/反馈 + 文档解析 + PDF + Neo4j 图谱 + 上传接口校验 + 缓存/引用校验回归 + OCR 文本归一化 + multipart 路由 + 登录/注册/鉴权/会话隔离 + Tool Calling/多轮记忆 + 审查整改/融合闸门/工单确认 + 用户管理 + 列表筛选 + 密码策略/日志脱敏）；
+> 当前测试：**351 项自动化用例**，MySQL 8.0 环境复跑 **346 项通过、5 项按环境跳过**（Neo4j 未启动 3 / OCR 已安装 1 / 前端 dist 未构建 1；图引擎 + SSE + MySQL 落库/历史/反馈 + 文档解析 + PDF + Neo4j 图谱 + 上传接口校验 + 缓存/引用校验回归 + OCR 文本归一化 + multipart 路由 + 登录/注册/鉴权/会话隔离 + Tool Calling/多轮记忆 + 审查整改/融合闸门/工单确认 + 用户管理 + 列表筛选 + 密码策略/日志脱敏）；
 > 真实三库 + 真实 DeepSeek 已验证：答案同时带「知识图谱 · 文档/章节/条款」与「向量检索」两类来源。
 > 本轮已修复：降级答案不再进缓存、文档上传/删除后清空缓存、上传前预检 Neo4j 并在失败时回滚半成品、
 > 图谱标题引用校验误判、启动脚本固定全局 Python。
@@ -94,7 +94,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
    且使用独立的 `anonymous` 账号，不再回落 admin；
 5. **Swagger UI 中的流式响应是“一次性显示”的**：想看打字机效果请用前端 <http://127.0.0.1:5173> 或 `curl -N`；
 6. **“语义缓存”实际是问题归一化 + 精确匹配**：答辩时建议称“问题归一化缓存”，真正的向量语义缓存是后续计划；
-7. 本地 MySQL 是 **5.5.11**（较老），脚本已做兼容；答辩后再评估升级 8.0。
+7. 本地 MySQL 已从 5.5.11 升级到 **8.0.44**（服务名 `MySQL80`）：排序规则统一 `utf8mb4_0900_ai_ci`，
+   旧 5.5 服务保留但设为**手动启动**，仅作回滚用；升级前的逻辑备份在 `.buildtmp/mysql-backup-20261211/`（已 gitignore）。
 
 ---
 
@@ -255,8 +256,9 @@ erDiagram
 | 15 | `lost_found_items` | 失物招领条目 | `kind`（lost/found）、`status`（先审后发） |
 | 16 | `unmatched_marks` | 未命中问题处理标记 | `query_hash` 主键、`status`、`remark` |
 
-> 建表脚本：`sql/init_mysql.sql`（兼容 MySQL 5.5+ / 8.0，utf8mb4 / InnoDB，含外键级联、索引与种子数据）。
-> 已在本地 MySQL 5.5.11 上实测通过（16 张表 + 2 个账号 + 6 个标签 + 2 条公告）。
+> 建表脚本：`sql/init_mysql.sql`（MySQL 8.0+，utf8mb4 / `utf8mb4_0900_ai_ci` / InnoDB，含外键级联、索引与种子数据）。
+> 已在本地 MySQL 8.0.44 上实测通过：11 张基础表 + 5 张迁移表 = 16 张；6 个默认标签；
+> 账号由 `backend/scripts/seed_users.py` 首启生成（不再在 SQL 中内嵌口令哈希）。
 
 ### 5.4 初始化数据
 
@@ -374,11 +376,20 @@ curl -N -X POST http://127.0.0.1:8000/chat \
 
 ### 6.3 初始化 MySQL（v2 正式工程）
 
-> 脚本已就绪并通过本机 MySQL 5.5.11 实测；MySQL 8.0 同样兼容。
+> 本机已完成 5.5 → 8.0 升级与数据迁移，日常只需确认 Windows 服务 **MySQL80** 在运行
+> （旧服务 `MySQL` 已设为手动启动，仅作回滚）；以下命令用于新机器或重装。
+> 5.5 到 8.0 **不要原地替换数据目录**：用 `mysqldump` 逻辑备份 → 初始化 8.0 → 重新导入。
+> 脚本已在本地 MySQL 8.0.44 实测通过；排序规则统一为 `utf8mb4_0900_ai_ci`。
 
 ```bash
-# 创建数据库 school_rules_rag、建 16 张表并写入种子账号/标签/公告
+# 1) 创建数据库 school_rules_rag，建 11 张基础表并写入标签/公告种子
 mysql -u root -p --default-character-set=utf8mb4 < sql/init_mysql.sql
+
+# 2) 补齐 5 张扩展表（校园服务 / 反馈未命中）与生命周期字段
+cd backend
+python scripts/apply_campus_service_migration.py
+python scripts/apply_notice_migration.py
+python scripts/apply_extension_migration.py
 ```
 
 然后在 `backend/.env` 中配置：
@@ -386,6 +397,9 @@ mysql -u root -p --default-character-set=utf8mb4 < sql/init_mysql.sql
 ```env
 MYSQL_URL=mysql+pymysql://root:你的密码@127.0.0.1:3306/school_rules_rag?charset=utf8mb4
 ```
+
+> MySQL 8.0 默认使用 `caching_sha2_password` 认证；`pymysql` 在**非空密码**下需要
+> `cryptography`（已加入 `requirements.txt`）。本机 root 为空密码，可直接连接。
 
 ### 6.4 本机开发模式（Windows · 可选 Docker）
 
@@ -630,7 +644,7 @@ school-rules-rag-platform/
 │   │   └── views/           #   问答 / 历史 / 文档 / 关于
 │   └── vite.config.ts       #   /api、/health 代理到 8000
 ├── sql/
-│   └── init_mysql.sql       # ✅ 建表 + 种子数据（兼容 MySQL 5.5 / 8.0）
+│   └── init_mysql.sql       # ✅ 建表 + 种子数据（MySQL 8.0）
 ├── scripts/
 │   ├── start_neo4j.ps1      # ✅ 启动本机 Neo4j
 │   ├── start_neo4j.cmd
@@ -648,7 +662,7 @@ school-rules-rag-platform/
 ### ✅ 已完成
 
 - 系统总体架构设计：MySQL + Neo4j + Qdrant 多库混合存储方案
-- MySQL 数据库设计：16 张表、外键与索引、`qdrant_point_id` 映射与溯源链路；建表脚本已落地并通过 5.5.11 实测
+- MySQL 数据库设计：16 张表、外键与索引、`qdrant_point_id` 映射与溯源链路；建表脚本已落地并通过 8.0.44 实测
 - **Tool Calling + 多轮记忆**：LLM 自主选择 13 个真实工具（7 只读 + 6 写操作草稿），ReAct 循环；历史消息注入 + 追问改写
 - **Docker Compose 公网部署**：frontend/backend/MySQL/Neo4j/Qdrant 五服务，见 `docs/deploy-public.md`
 - **代码审查整改（P0/P1）**：鉴权默认安全 + 匿名独立身份、token 无状态签名、限流/日配额/并发闸门、
@@ -687,7 +701,7 @@ school-rules-rag-platform/
     语义缓存按用户隔离、拒答话术分场景、引用校验状态可见；
   - **本轮回归修复**：降级答案不进缓存、上传/删除后清空缓存、上传前 Neo4j 预检 + 失败回滚、
     图谱证据标题引用校验、启动脚本固定全局 Python、Neo4j driver 复用、multipart 路由 OpenAPI 修复；
-  - 351 项自动化测试（349 通过、2 项按环境跳过）
+  - 351 项自动化测试（MySQL 8.0 复跑 346 通过、5 项按环境跳过）
 
 ### 🚧 进行中
 

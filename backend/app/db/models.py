@@ -1,8 +1,7 @@
 """SQLAlchemy ORM 模型（与 sql/init_mysql.sql 对应）。
 
 注意：生产/演示环境用 sql/init_mysql.sql 建表，**不要**用 create_all，
-因为本机 MySQL 5.5 与 8.0 的 DDL 细节不同，脚本已经处理了兼容性。
-模型只负责查询和写入。
+以保证字符集、排序规则、外键与索引和脚本完全一致。模型只负责查询和写入。
 """
 
 from __future__ import annotations

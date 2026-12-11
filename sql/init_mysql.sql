@@ -1,9 +1,9 @@
 -- ============================================================================
 -- 校园服务智能问答系统 · MySQL 初始化脚本
--- 兼容 MySQL 5.5+（本机为 5.5.11）与 MySQL 8.0：
---   * 不使用 JSON 类型（sources 用 MEDIUMTEXT 存 JSON 字符串）
---   * 排序规则用 utf8mb4_general_ci（5.5 可用，8.0 也兼容）
---   * 时间字段用 TIMESTAMP（5.5 才支持 DEFAULT/ON UPDATE CURRENT_TIMESTAMP）
+-- 目标版本：MySQL 8.0+（本地 8.0.44 实测）
+--   * 排序规则统一 utf8mb4_0900_ai_ci（8.0 默认，中文与 emoji 均可）
+--   * sources 仍用 MEDIUMTEXT 存 JSON 字符串（与 ORM 的 Text 映射一致）
+--   * 时间字段用 TIMESTAMP，保留 DEFAULT CURRENT_TIMESTAMP 语义
 -- 执行方式（任选）：
 --   mysql -u root -p --default-character-set=utf8mb4 < sql/init_mysql.sql
 --   Navicat / Trae 里打开本文件整体执行
@@ -13,7 +13,7 @@ SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS school_rules_rag
   DEFAULT CHARACTER SET utf8mb4
-  COLLATE utf8mb4_general_ci;
+  COLLATE utf8mb4_0900_ai_ci;
 
 USE school_rules_rag;
 
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at  DATETIME     NULL DEFAULT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_users_username (username)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='用户表';
 
 -- ----------------------------------------------------------------------------
 -- 2. 会话表（一次连续多轮问答）
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   PRIMARY KEY (id),
   KEY idx_conv_user (user_id, updated_at),
   CONSTRAINT fk_conv_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='会话表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='会话表';
 
 -- ----------------------------------------------------------------------------
 -- 3. 问答消息表（sources 存来源引用 JSON 字符串）
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (id),
   KEY idx_msg_conv (conversation_id, id),
   CONSTRAINT fk_msg_conv FOREIGN KEY (conversation_id) REFERENCES conversations (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='问答记录表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='问答记录表';
 
 -- ----------------------------------------------------------------------------
 -- 4. 校规文档表（PDF / Word / TXT）
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS documents (
   KEY idx_doc_status (status),
   KEY idx_doc_user (user_id),
   CONSTRAINT fk_doc_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='校规文档表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='校规文档表';
 
 -- ----------------------------------------------------------------------------
 -- 5. 文档分块表（Qdrant 向量点映射，溯源链路的关键）
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   UNIQUE KEY uk_chunks_qdrant (qdrant_point_id),
   KEY idx_chunks_doc (document_id, chunk_index),
   CONSTRAINT fk_chunks_doc FOREIGN KEY (document_id) REFERENCES documents (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文档分块表（Qdrant 映射）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档分块表（Qdrant 映射）';
 
 -- ----------------------------------------------------------------------------
 -- 6. 用户反馈表（点赞 / 点踩）
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS feedback (
   KEY idx_feedback_rating (rating),
   CONSTRAINT fk_fb_msg FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,
   CONSTRAINT fk_fb_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户反馈表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='用户反馈表';
 
 -- ----------------------------------------------------------------------------
 -- 7. 公告表
@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS announcements (
   PRIMARY KEY (id),
   KEY idx_ann_status (status, is_pinned),
   CONSTRAINT fk_ann_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='公告表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='公告表';
 
 -- ----------------------------------------------------------------------------
 -- 8. 文档标签表
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS document_tags (
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uk_tags_name (name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文档标签表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档标签表';
 
 -- ----------------------------------------------------------------------------
 -- 9. 文档-标签关联表（多对多）
@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS document_tag_relations (
   UNIQUE KEY uk_doc_tag (document_id, tag_id),
   CONSTRAINT fk_dtr_doc FOREIGN KEY (document_id) REFERENCES documents (id) ON DELETE CASCADE,
   CONSTRAINT fk_dtr_tag FOREIGN KEY (tag_id) REFERENCES document_tags (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='文档-标签关联表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档-标签关联表';
 
 -- ----------------------------------------------------------------------------
 -- 10. 转人工 / 投诉工单表（create_ticket Tool 使用）
@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   KEY idx_ticket_user (user_id, status),
   KEY idx_tickets_status_created (status, created_at),
   CONSTRAINT fk_ticket_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='转人工/投诉工单表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='转人工/投诉工单表';
 
 -- ----------------------------------------------------------------------------
 -- 11. Tool Calling 审计日志表（Agent 可观测性）
@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS tool_call_logs (
   PRIMARY KEY (id),
   KEY idx_tool_run (run_id),
   KEY idx_tool_name (tool_name, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Tool Calling 审计日志';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Tool Calling 审计日志';
 
 -- ============================================================================
 -- 初始化数据
@@ -235,18 +235,26 @@ SELECT name FROM (
 WHERE NOT EXISTS (SELECT 1 FROM document_tags WHERE document_tags.name = seed_tags.name);
 
 -- 演示公告（query_announcements Tool 使用）
+-- 全新库尚未执行 seed_users.py 时没有管理员，此时跳过公告种子，避免外键失败；
+-- 已有 admin 的库重复执行本脚本时会补齐。
 INSERT INTO announcements (user_id, title, content, is_pinned, status)
-SELECT 1,
+SELECT u.id,
        '关于图书馆延长开放时间的通知',
        '为方便同学复习，自本周起图书馆周一至周五开放时间延长至 22:30，周六周日 09:00-21:30，考试周另行通知。',
        1, 'published'
-FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM announcements WHERE title = '关于图书馆延长开放时间的通知');
+FROM users u
+WHERE u.role = 'admin'
+  AND NOT EXISTS (SELECT 1 FROM announcements WHERE title = '关于图书馆延长开放时间的通知')
+ORDER BY u.id
+LIMIT 1;
 
 INSERT INTO announcements (user_id, title, content, is_pinned, status)
-SELECT 1,
+SELECT u.id,
        '校园卡服务中心迁址公告',
        '校园卡服务中心自本周起迁至行政楼一层 105 室，办理挂失、补卡、充值业务，服务时间 08:30-17:30。',
        0, 'published'
-FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM announcements WHERE title = '校园卡服务中心迁址公告');
+FROM users u
+WHERE u.role = 'admin'
+  AND NOT EXISTS (SELECT 1 FROM announcements WHERE title = '校园卡服务中心迁址公告')
+ORDER BY u.id
+LIMIT 1;
