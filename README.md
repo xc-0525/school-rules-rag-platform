@@ -717,6 +717,17 @@ school-rules-rag-platform/
 - 真实校规文档替换 `rules/` 样例并重新入库
 - 答辩材料：PPT、实验报告、演示视频
 
-## 九、开源协议
+## 九、分支与提交约定
+
+采用「一次改动一条分支」的短生命周期工作流，`main` 始终保持可运行、可回滚：
+
+1. **建分支**：任何改动（功能 / 修复 / 文档 / 配置）开始前，从最新 `main` 拉出分支，命名为 `feat/<主题>`、`fix/<主题>`、`chore/<主题>`。
+2. **小步提交**：每完成一个可验证的功能点提交一次，提交信息用 `feat(scope): …` / `fix(scope): …` / `docs: …`。
+3. **验收后再合并**：本地通过构建与测试后合回 `main`（`git switch main && git merge --no-ff <branch>`），避免在分支上长期堆积未合并改动。
+4. **合并即删分支**：改动分支合并完成后立即删除（`git branch -d <branch>`）。若因远端同名分支滞后导致 `-d` 拒绝，先用 `git rev-list --count main..<branch>` 确认独有提交为 0，再用 `-D` 删除。
+5. **不留僵尸分支**：定期清理已合并分支；确需保留的旧分支，先建 `refs/archive/<branch>` 归档引用或转成 `archive/<主题>` tag，再删除同名分支。
+6. **并行开发用 worktree**：`git worktree add` 拉出独立目录，任务合并后 `git worktree remove`，避免分支被工作树长期占用。
+
+## 十、开源协议
 
 本项目基于 [Apache License 2.0](LICENSE) 开源。
