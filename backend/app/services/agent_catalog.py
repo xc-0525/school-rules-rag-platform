@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -50,6 +52,8 @@ from app.services import (
     users as user_service,
 )
 from app.services.agent_actions import ActionContext, register_action
+
+logger = logging.getLogger("app.agent_catalog")
 
 
 # ---------------------------------------------------------------------------
@@ -727,7 +731,33 @@ register_action(
 # ---------------------------------------------------------------------------
 # 校园公告
 # ---------------------------------------------------------------------------
-_NOTICE_DT = _s("时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS", maxLength=32)
+_NOTICE_DT_PATTERN = r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$"
+_NOTICE_DT = _s(
+    "时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS",
+    maxLength=32,
+    pattern=_NOTICE_DT_PATTERN,
+)
+_NOTICE_DT_NULLABLE = {
+    **_NOTICE_DT,
+    "nullable": True,
+    "description": "时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS；显式传 null 表示清空",
+}
+
+
+def _validate_notice_time(value: Any, field: str) -> str:
+    """公告日期字段显式校验：格式非法/日期不存在一律 400，不再静默返回 None。"""
+    text = str(value or "").strip()
+    normalized = text.replace("T", " ").replace("Z", "")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            datetime.strptime(normalized, fmt)
+            return text
+        except ValueError:
+            continue
+    raise HTTPException(
+        status_code=400,
+        detail=f"参数 {field} 时间格式不正确，应为 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS",
+    )
 
 
 def _notices_list_handler(ctx: ActionContext, p: dict[str, Any]) -> list[dict[str, Any]]:
@@ -762,15 +792,22 @@ def _notices_get_handler(ctx: ActionContext, p: dict[str, Any]) -> dict[str, Any
 
 
 def _notices_create_handler(ctx: ActionContext, p: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(p)
+    for field in ("effective_at", "expires_at"):
+        if payload.get(field) is not None:
+            payload[field] = _validate_notice_time(payload[field], field)
     try:
-        return notice_service.create_notice(ctx.settings, ctx.user.id, p)
+        return notice_service.create_notice(ctx.settings, ctx.user.id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _notices_update_handler(ctx: ActionContext, p: dict[str, Any]) -> dict[str, Any]:
     notice_id = p["notice_id"]
-    updates = {key: value for key, value in p.items() if key != "notice_id" and value is not None}
+    updates = {key: value for key, value in p.items() if key != "notice_id"}
+    for field in ("effective_at", "expires_at"):
+        if updates.get(field) is not None:
+            updates[field] = _validate_notice_time(updates[field], field)
     if not updates:
         raise HTTPException(status_code=400, detail="没有需要更新的字段")
     try:
@@ -875,8 +912,8 @@ register_action(
             "is_pinned": _optional_bool("是否置顶"),
             "priority": _s("优先级：normal/urgent", enum=["normal", "urgent"]),
             "status": _s("状态：draft/published", enum=["draft", "published"]),
-            "effective_at": _NOTICE_DT,
-            "expires_at": _NOTICE_DT,
+            "effective_at": _NOTICE_DT_NULLABLE,
+            "expires_at": _NOTICE_DT_NULLABLE,
         },
         ["notice_id"],
     ),
@@ -945,7 +982,7 @@ async def _documents_delete_handler(ctx: ActionContext, p: dict[str, Any]) -> di
     deleted = await run_in_ingest_pool(ingestor.delete_document, p["document_id"])
     if not deleted:
         raise HTTPException(status_code=404, detail="文档不存在")
-    _unlink_upload(data["file_path"])
+    _unlink_upload(data.get("file_path"))
     if ctx.services is not None and hasattr(ctx.services.cache, "clear"):
         ctx.services.cache.clear()
     return {"deleted": True, "document_id": p["document_id"]}
@@ -1353,8 +1390,27 @@ async def _chat_ask_handler(ctx: ActionContext, p: dict[str, Any]) -> dict[str, 
     from app.agents.state import AgentState
     from app.services.llm import LLMError
 
-    nodes, entry = build_graph(ctx.settings)
-    engine = WorkflowEngine(nodes, entry, ctx.services, ctx.settings)
+    settings = ctx.settings
+    limiter = ctx.limiter
+    rate_key = f"u:{ctx.user.id}"
+    acquired = False
+    if limiter is not None and settings.rate_limit_enabled:
+        allowed, _ = limiter.hit_daily(rate_key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"今日问答次数已达上限（{settings.rate_limit_per_day} 次），请明天再试",
+            )
+        if not limiter.acquire(rate_key):
+            raise HTTPException(
+                status_code=429,
+                detail="已有问答正在进行，请等上一条回答结束后再提问",
+                headers={"Retry-After": "1"},
+            )
+        acquired = True
+
+    nodes, entry = build_graph(settings)
+    engine = WorkflowEngine(nodes, entry, ctx.services, settings)
     state = AgentState(
         query=p["query"],
         conversation_id=p.get("conversation_id"),
@@ -1363,11 +1419,32 @@ async def _chat_ask_handler(ctx: ActionContext, p: dict[str, Any]) -> dict[str, 
         user_education=ctx.user.education_level or "unset",
     )
     try:
-        final = await engine.run(state)
-    except Exception as exc:  # noqa: BLE001
-        if isinstance(exc, (LLMError, WorkflowError)):
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        raise
+        try:
+            final = await engine.run(state)
+        except Exception as exc:  # noqa: BLE001
+            # 与 /chat 一致：失败也要留一条降级记录，避免会话历史丢失
+            try:
+                failed_state = getattr(engine, "state", None) or state
+                if not failed_state.conversation_id:
+                    from app.api.v1.chat import FALLBACK_ERROR_ANSWER
+
+                    snapshot = failed_state.model_copy(
+                        update={
+                            "answer": FALLBACK_ERROR_ANSWER,
+                            "degraded": True,
+                            "grounding_status": "skipped",
+                            "sources": [],
+                        }
+                    )
+                    await ctx.services.persistence.save_qa(snapshot)
+            except Exception:  # noqa: BLE001
+                logger.exception("Agent chat.ask 失败落库失败 user_id=%s", ctx.user.id)
+            if isinstance(exc, (LLMError, WorkflowError)):
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise
+    finally:
+        if acquired:
+            limiter.release(rate_key)
     return {
         "query": final.query,
         "answer": final.answer,

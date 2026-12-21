@@ -33,12 +33,18 @@ def _fmt_ts(value: Any) -> str | None:
         return None
 
 
-def _user_rows(settings: Settings, user_ids: list[int]) -> dict[int, dict[str, Any]]:
-    """批量回查账号信息；DB 异常时降级为 token 快照，不拖垮在线列表。"""
+def _user_rows(
+    settings: Settings, user_ids: list[int]
+) -> tuple[dict[int, dict[str, Any]], bool]:
+    """批量回查账号信息。
+
+    返回 (user_map, degraded)：DB 异常时 degraded=True，调用方回退到 token 快照
+    并在响应里标注降级，避免把过期角色/已禁用账号当成最新状态却不自知。
+    """
     if not user_ids:
-        return {}
+        return {}, False
     if not settings.mysql_url:
-        return {}
+        return {}, False
     try:
         from sqlalchemy import select
 
@@ -56,19 +62,22 @@ def _user_rows(settings: Settings, user_ids: list[int]) -> dict[int, dict[str, A
                     User.status,
                 ).where(User.id.in_(user_ids))
             ).all()
-        return {
-            int(row.id): {
-                "username": str(row.username or ""),
-                "nickname": row.nickname or "",
-                "role": str(row.role or "student"),
-                "staff_scope": str(getattr(row, "staff_scope", "") or ""),
-                "status": int(row.status or 0),
-            }
-            for row in rows
-        }
+        return (
+            {
+                int(row.id): {
+                    "username": str(row.username or ""),
+                    "nickname": row.nickname or "",
+                    "role": str(row.role or "student"),
+                    "staff_scope": str(getattr(row, "staff_scope", "") or ""),
+                    "status": int(row.status or 0),
+                }
+                for row in rows
+            },
+            False,
+        )
     except Exception:  # noqa: BLE001 —— 在线列表可用性优先
         logger.exception("在线用户：回查 users 表失败，降级使用 token 快照")
-        return {}
+        return {}, True
 
 
 def list_online_users(
@@ -90,7 +99,7 @@ def list_online_users(
     window_seconds = minutes * 60
     sessions = auth_tokens.list_sessions(now=now_ts)
 
-    user_map = _user_rows(settings, sorted({int(item["user_id"]) for item in sessions}))
+    user_map, degraded = _user_rows(settings, sorted({int(item["user_id"]) for item in sessions}))
     items: list[dict[str, Any]] = []
     for session in sessions:
         last_seen = float(session.get("last_seen_at") or 0.0)
@@ -135,6 +144,7 @@ def list_online_users(
         "unique_users": len({item["user_id"] for item in items}),
         "active_within_minutes": minutes,
         "generated_at": _fmt_ts(now_ts),
+        "degraded": degraded,
     }
 
 

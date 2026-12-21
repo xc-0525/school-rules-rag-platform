@@ -177,7 +177,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.include_router(build_admin_feedback_router(settings))
     app.include_router(build_admin_analytics_router(settings))
     app.include_router(build_admin_online_users_router(settings))
-    app.include_router(build_agent_router(settings, services))
+    app.include_router(build_agent_router(settings, services, limiter=limiter))
 
     # 单端口演示：SERVE_FRONTEND=1 且 frontend/dist 存在时，后端直接托管前端
     frontend_dist = BASE_DIR.parent / "frontend" / "dist"

@@ -163,6 +163,23 @@ class ConfirmationStoreTests(unittest.TestCase):
         self.assertIsNotNone(self.store.get(record.id, now=1000.0 + 3599))
         self.assertIsNone(self.store.get(record.id, now=1000.0 + 3601))
 
+    def test_expired_pending_records_are_reclaimed_for_capacity(self) -> None:
+        """过期但从未被访问的 pending 记录也必须被回收，不能把容量锁死在 429。"""
+        store = ConfirmationStore(ttl_seconds=60, max_records=2)
+        first = store.create(
+            user_id=1, action="a.b", title="a", summary="a", params={}, now=1000.0
+        )
+        store.create(user_id=2, action="a.b", title="a", summary="a", params={}, now=1000.0)
+        # now=2000 时两条旧 pending 均已过期，新请求必须仍可创建
+        created = store.create(
+            user_id=3, action="a.b", title="a", summary="a", params={}, now=2000.0
+        )
+        self.assertEqual(created.status, "pending")
+        self.assertLessEqual(store.count(), 2)
+        # 被淘汰或标记过期的旧记录不应再可用
+        old = store.get(first.id, now=2000.0)
+        self.assertTrue(old is None or old.status == "expired")
+
     def test_clear_drops_all_records(self) -> None:
         self._create()
         self._create()

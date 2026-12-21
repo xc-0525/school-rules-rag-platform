@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import re
@@ -44,11 +45,12 @@ class ActionError(ValueError):
 
 @dataclass(frozen=True)
 class ActionContext:
-    """动作执行上下文：只提供当前用户、配置与外部服务容器。"""
+    """动作执行上下文：只提供当前用户、配置、外部服务容器与限流器。"""
 
     user: AuthUser
     settings: Settings
     services: Any = None
+    limiter: Any = None
 
 
 ActionHandler = Callable[[ActionContext, dict[str, Any]], Any]
@@ -174,7 +176,14 @@ def validate_action_params(schema: dict[str, Any], raw_params: Any) -> dict[str,
             raise ActionError(400, f"缺少必填参数：{key}")
     cleaned: dict[str, Any] = {}
     for key, spec in properties.items():
-        if key in params and params[key] is not None:
+        if key in params and params[key] is None:
+            if spec.get("nullable"):
+                # 显式 null：保留下来供处理器清空可空字段（如公告有效期）
+                cleaned[key] = None
+            elif "default" in spec:
+                cleaned[key] = _validate_value(key, spec["default"], spec)
+            continue
+        if key in params:
             value = params[key]
         elif "default" in spec:
             value = spec["default"]
@@ -207,6 +216,13 @@ def _check_allowed(action: AgentAction, user: AuthUser, settings: Settings) -> N
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     except HTTPException:
         raise
+
+
+def _error_detail_message(detail: Any) -> str:
+    """把 HTTPException.detail（可能是 dict）统一成可读字符串。"""
+    if isinstance(detail, dict):
+        return str(detail.get("message") or detail.get("detail") or detail)
+    return str(detail)
 
 
 def list_actions(user: AuthUser, settings: Settings) -> list[dict[str, Any]]:
@@ -262,8 +278,14 @@ async def confirm_action(
     services: Any,
     user: AuthUser,
     confirmation_id: str,
+    *,
+    limiter: Any = None,
 ) -> dict[str, Any]:
-    """用户确认后执行：原子领取执行权 → 复核权限 → 执行处理器 → 记录结果。"""
+    """用户确认后执行：原子领取执行权 → 复核权限 → 执行处理器 → 记录结果。
+
+    同步处理器统一放到线程池执行（asyncio.to_thread），避免 MySQL/密码哈希等
+    阻塞事件循环；协程处理器直接 await。
+    """
     try:
         record: ConfirmationRecord = confirmation_store.claim(confirmation_id, user.id)
     except ConfirmationError as exc:
@@ -278,16 +300,19 @@ async def confirm_action(
         # 确认时复核权限：发起后角色/业务域被改，旧动作也不能继续执行
         _check_allowed(action, user, settings)
     except HTTPException as exc:
-        confirmation_store.finish(record.id, error=str(exc.detail))
+        confirmation_store.finish(record.id, error=_error_detail_message(exc.detail))
         raise
 
     try:
-        ctx = ActionContext(user=user, settings=settings, services=services)
-        result = action.handler(ctx, record.params)
-        if inspect.isawaitable(result):
-            result = await result
+        ctx = ActionContext(user=user, settings=settings, services=services, limiter=limiter)
+        if inspect.iscoroutinefunction(action.handler):
+            result = await action.handler(ctx, record.params)
+        else:
+            result = await asyncio.to_thread(action.handler, ctx, record.params)
+            if inspect.isawaitable(result):
+                result = await result
     except HTTPException as exc:
-        confirmation_store.finish(record.id, error=str(exc.detail))
+        confirmation_store.finish(record.id, error=_error_detail_message(exc.detail))
         raise
     except ActionError as exc:
         confirmation_store.finish(record.id, error=exc.message)
@@ -299,6 +324,12 @@ async def confirm_action(
         logger.exception("Agent 动作执行失败 action=%s user=%s", record.action, user.id)
         confirmation_store.finish(record.id, error=f"服务内部错误：{type(exc).__name__}")
         raise HTTPException(status_code=500, detail="动作执行失败，请稍后重试") from exc
+    except BaseException as exc:  # 取消/中断也必须回收 executing 状态，避免记录永久卡死
+        try:
+            confirmation_store.finish(record.id, error=f"执行被中断：{type(exc).__name__}")
+        except ConfirmationError:
+            pass
+        raise
 
     final = confirmation_store.finish(record.id, result=result)
     return final.to_dict()

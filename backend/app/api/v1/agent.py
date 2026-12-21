@@ -21,7 +21,7 @@ from app.services import agent_actions
 from app.services.auth import AuthUser, build_current_user_dependency
 
 
-def build_router(settings: Settings, services: Any) -> APIRouter:
+def build_router(settings: Settings, services: Any, limiter: Any = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/agent", tags=["Agent 动作"])
     current_user = build_current_user_dependency(settings)
 
@@ -75,7 +75,9 @@ def build_router(settings: Settings, services: Any) -> APIRouter:
         confirmation_id: str,
         user: AuthUser = Depends(current_user),
     ) -> AgentConfirmation:
-        result = await agent_actions.confirm_action(settings, services, user, confirmation_id)
+        result = await agent_actions.confirm_action(
+            settings, services, user, confirmation_id, limiter=limiter
+        )
         return AgentConfirmation(**result)
 
     @router.post(

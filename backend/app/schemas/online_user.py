@@ -27,6 +27,8 @@ class OnlineUserPage(BaseModel):
     unique_users: int = 0
     active_within_minutes: int = 30
     generated_at: str | None = None
+    # true=MySQL 回查失败，当前展示的是 token 快照（角色/状态可能不是最新）
+    degraded: bool = False
 
 
 class KickOnlineResponse(BaseModel):

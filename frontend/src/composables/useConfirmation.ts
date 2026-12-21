@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, type Ref } from 'vue'
 import { cancelAgentAction, confirmAgentAction, invokeAgentAction } from '../api/client'
 import type { AgentConfirmation } from '../types'
 
@@ -51,6 +51,11 @@ export function useConfirmation(options: UseConfirmationOptions = {}): UseConfir
       options.onError?.('已有操作正在处理中，请稍候')
       return null
     }
+    // 弹窗等待用户决策期间 loading 已复位；此时再次发起会覆盖 resolver 并导致旧 Promise 悬挂
+    if (resolver) {
+      options.onError?.('请先处理当前确认弹窗')
+      return null
+    }
     loading.value = true
     let pending: AgentConfirmation
     try {
@@ -100,6 +105,17 @@ export function useConfirmation(options: UseConfirmationOptions = {}): UseConfir
       loading.value = false
       settle(null)
     }
+  }
+
+  // 组件卸载时回收悬挂的确认请求，避免旧 Promise 永不结束 / 后端确认记录闲置到过期
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      const pending = request.value
+      if (pending) {
+        void cancelAgentAction(pending.confirmation_id).catch(() => undefined)
+      }
+      if (resolver) settle(null)
+    })
   }
 
   return { visible, loading, request, run, confirm, cancel }
