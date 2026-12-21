@@ -4,7 +4,7 @@
       <div>
         <div class="panel-title" style="margin-bottom: 4px">用户账号管理</div>
         <div class="muted">
-          可修改昵称、角色与账号状态，并重置密码；改密 / 降权 / 禁用后该用户已签发的登录凭证立即失效
+          可新建账号、修改昵称 / 角色 / 业务域与状态，并重置密码；改密 / 降权 / 禁用后该用户已签发的登录凭证立即失效
         </div>
       </div>
       <div class="ua-actions">
@@ -36,6 +36,7 @@
           <el-option label="启用" :value="1" />
           <el-option label="禁用" :value="0" />
         </el-select>
+        <el-button type="primary" @click="openCreate">新建账号</el-button>
         <el-button :loading="loading" @click="reload">刷新</el-button>
       </div>
     </div>
@@ -238,13 +239,72 @@
         <el-button type="primary" :loading="resettingBusy" @click="submitReset">确认重置</el-button>
       </template>
     </el-dialog>
+
+    <!-- 新建账号：可直接创建业务处理人并分配业务域 -->
+    <el-dialog v-model="createVisible" title="新建账号" width="450px" :close-on-click-modal="false">
+      <div class="ua-form">
+        <div class="ua-form-row">
+          <label>用户名</label>
+          <el-input
+            v-model="createForm.username"
+            maxlength="20"
+            placeholder="3-20 位字母 / 数字 / 下划线"
+          />
+        </div>
+        <div class="ua-form-row">
+          <label>昵称</label>
+          <el-input v-model="createForm.nickname" maxlength="50" placeholder="留空则同用户名" />
+        </div>
+        <div class="ua-form-row">
+          <label>初始密码</label>
+          <el-input
+            v-model="createForm.password"
+            type="password"
+            show-password
+            maxlength="128"
+            placeholder="至少 8 位，字母/数字/符号任两类"
+          />
+        </div>
+        <div class="ua-form-row">
+          <label>角色</label>
+          <el-select v-model="createForm.role" style="width: 100%">
+            <el-option label="学生" value="student" />
+            <el-option label="业务处理人" value="staff" />
+            <el-option label="管理员" value="admin" />
+          </el-select>
+        </div>
+        <div v-if="createForm.role === 'staff'" class="ua-form-row">
+          <label>业务域</label>
+          <el-select
+            v-model="createForm.staff_scope"
+            multiple
+            placeholder="至少选择一个业务域"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="item in STAFF_SCOPE_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </div>
+        <div class="muted ua-tip">
+          业务处理人登录后只会看到已分配业务域对应的页面与操作；账号创建后用户名不可修改。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">创建账号</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchAdminUsers, resetUserPassword, updateAdminUser } from '../api/client'
+import { createAdminUser, fetchAdminUsers, resetUserPassword, updateAdminUser } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { STAFF_SCOPE_OPTIONS, scopeLabel, userScopes } from '../utils/permissions'
 import type { AdminUserItem } from '../types'
@@ -264,6 +324,16 @@ const roleFilter = ref('')
 const statusFilter = ref<number | null>(null)
 const page = ref(1)
 const pageSize = 20
+
+const createVisible = ref(false)
+const creating = ref(false)
+const createForm = ref({
+  username: '',
+  nickname: '',
+  password: '',
+  role: 'student',
+  staff_scope: [] as string[],
+})
 
 const editVisible = ref(false)
 const editing = ref<AdminUserItem | null>(null)
@@ -295,6 +365,13 @@ function roleTagType(role: string): 'danger' | 'warning' | 'info' {
 
 function scopesOfRow(row: AdminUserItem): string[] {
   return userScopes({ role: row.role, staff_scope: row.staff_scope })
+}
+
+/** 业务域按白名单顺序拼接，与后端 normalize_staff_scope 输出保持一致 */
+function orderedStaffScopes(values: string[]): string {
+  return STAFF_SCOPE_OPTIONS.map((item) => item.value)
+    .filter((scope) => values.includes(scope))
+    .join(',')
 }
 
 const EDUCATION_LABELS: Record<string, string> = {
@@ -421,11 +498,7 @@ async function submitEdit() {
         ElMessage.warning('业务处理人必须至少分配一个业务域')
         return
       }
-      // 按白名单顺序拼接，与后端 normalize_staff_scope 一致
-      const ordered = STAFF_SCOPE_OPTIONS.map((item) => item.value).filter((scope) =>
-        editForm.value.staff_scope.includes(scope),
-      )
-      payload.staff_scope = ordered.join(',')
+      payload.staff_scope = orderedStaffScopes(editForm.value.staff_scope)
     }
   }
   saving.value = true
@@ -441,6 +514,51 @@ async function submitEdit() {
     ElMessage.error(error?.message || String(error))
   } finally {
     saving.value = false
+  }
+}
+
+function openCreate() {
+  createForm.value = {
+    username: '',
+    nickname: '',
+    password: '',
+    role: 'student',
+    staff_scope: [],
+  }
+  createVisible.value = true
+}
+
+async function submitCreate() {
+  const f = createForm.value
+  const username = f.username.trim()
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+    ElMessage.warning('用户名需为 3-20 位字母、数字或下划线')
+    return
+  }
+  if (f.password.length < 8) {
+    ElMessage.warning('密码至少 8 位，且需包含字母、数字、符号中的至少两类')
+    return
+  }
+  if (f.role === 'staff' && !f.staff_scope.length) {
+    ElMessage.warning('业务处理人必须至少分配一个业务域')
+    return
+  }
+  creating.value = true
+  try {
+    await createAdminUser({
+      username,
+      password: f.password,
+      nickname: f.nickname.trim() || undefined,
+      role: f.role,
+      staff_scope: f.role === 'staff' ? orderedStaffScopes(f.staff_scope) : '',
+    })
+    createVisible.value = false
+    ElMessage.success(`已创建账号 ${username}`)
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || String(error))
+  } finally {
+    creating.value = false
   }
 }
 

@@ -387,6 +387,17 @@ export interface AdminUserUpdate {
   grade?: string
 }
 
+export interface AdminUserCreate {
+  username: string
+  password: string
+  nickname?: string
+  role?: string
+  staff_scope?: string
+  education_level?: string
+  college?: string
+  grade?: string
+}
+
 // ---------------- 工单闭环（N-01） ----------------
 
 export interface TicketItem {

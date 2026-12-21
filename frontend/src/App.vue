@@ -128,6 +128,14 @@
       <NoticeBanner />
 
       <el-main class="app-main">
+        <el-alert
+          v-if="auth.isStaff && !auth.staffScopes.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          title="当前业务处理人账号尚未分配业务域，请联系管理员在「用户管理」中分配后再使用"
+        />
         <router-view v-slot="{ Component }">
           <transition name="page-fade" mode="out-in">
             <component :is="Component" />

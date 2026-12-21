@@ -194,17 +194,21 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="110">
+          <el-table-column label="操作" :width="canReserve ? 190 : 110">
             <template #default="{ row }">
-              <el-button
-                v-if="row.status === 'reserved' && !row.is_expired"
-                link
-                type="danger"
-                size="small"
-                @click="cancelReservation(row)"
-              >
-                {{ canReserve ? '代取消' : '取消' }}
-              </el-button>
+              <template v-if="row.status === 'reserved' && !row.is_expired">
+                <el-button link type="danger" size="small" @click="cancelReservation(row)">
+                  {{ canReserve ? '代取消' : '取消' }}
+                </el-button>
+                <template v-if="canReserve">
+                  <el-button link type="success" size="small" @click="markReservation(row, 'fulfill')">
+                    履约
+                  </el-button>
+                  <el-button link type="warning" size="small" @click="markReservation(row, 'no_show')">
+                    违约
+                  </el-button>
+                </template>
+              </template>
             </template>
           </el-table-column>
           <template #empty>还没有预约</template>
@@ -513,7 +517,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
@@ -888,6 +892,28 @@ async function confirmCancelForUser() {
   }
 }
 
+/** 管理员 / 预约业务处理人核销：履约（已使用）或违约（未到馆） */
+async function markReservation(row: ReservationItem, action: 'fulfill' | 'no_show') {
+  const label = action === 'fulfill' ? '标记已使用' : '标记违约'
+  const who = row.username || `#${row.user_id}`
+  try {
+    await ElMessageBox.confirm(
+      `将 ${who} 的 ${row.res_date} ${row.slot_label} 预约${label}？此操作不可撤销。`,
+      label,
+      { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await transitionReservation(row.id, action)
+    ElMessage.success('已更新预约状态')
+    await Promise.all([loadReservations(), loadAvailability()])
+  } catch (error: any) {
+    ElMessage.error(`${error?.message || error}`)
+  }
+}
+
 // ---------------- 失物招领 ----------------
 const lostFound = ref<LostFoundItem[]>([])
 const lfScope = ref('public')
@@ -1133,14 +1159,38 @@ function onTabChange(name: string | number) {
   else if (name === 'tickets') loadTickets()
 }
 
-onMounted(() => {
-  // 支持从菜单/落地页带上 ?tab=reservations 等参数直达对应页签
+const SERVICE_TABS = ['repairs', 'reservations', 'lostfound', 'tickets'] as const
+
+/** staff 只能看到自己有业务域的页签（管理员/学生不受限） */
+function tabAllowed(name: string): boolean {
+  if (!auth.isStaff) return true
+  if (name === 'repairs') return canRepair.value
+  if (name === 'reservations') return canReserve.value
+  if (name === 'lostfound') return canLostFound.value
+  if (name === 'tickets') return canTicket.value
+  return false
+}
+
+function applyRouteTab() {
   const wanted = String(route.query.tab || '')
-  if (['repairs', 'reservations', 'lostfound', 'tickets'].includes(wanted)) {
+  if (SERVICE_TABS.includes(wanted as (typeof SERVICE_TABS)[number]) && tabAllowed(wanted)) {
     tab.value = wanted
+  } else if (!tabAllowed(tab.value)) {
+    // staff 直接打开 /services 或带了无权页签时，落到自己第一个可用页签
+    tab.value = SERVICE_TABS.find((name) => tabAllowed(name)) || 'repairs'
   }
   onTabChange(tab.value)
-})
+}
+
+onMounted(applyRouteTab)
+
+// 多业务域 staff 从菜单切换 /services?tab=repairs → /services?tab=reservations 时组件复用，需同步页签
+watch(
+  () => route.query.tab,
+  () => {
+    if (route.path === '/services') applyRouteTab()
+  },
+)
 </script>
 
 <style scoped>

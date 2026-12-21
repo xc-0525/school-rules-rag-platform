@@ -1,4 +1,5 @@
 import type {
+  AdminUserCreate,
   AdminUserItem,
   AdminUserPage,
   AdminUserUpdate,
@@ -28,6 +29,19 @@ import type {
 import { clearSession, getToken } from '../utils/session'
 
 const BASE = (import.meta as any).env?.VITE_API_BASE ?? ''
+const OFFLINE_HINT = '无法连接后端服务，请确认后端已启动（默认 http://127.0.0.1:8000）后重试'
+
+/** 浏览器网络层失败统一转成可读提示，避免页面只显示生硬的 "Failed to fetch" */
+async function safeFetch(...args: Parameters<typeof fetch>): Promise<Response> {
+  try {
+    return await fetch(...args)
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(OFFLINE_HINT)
+    }
+    throw error
+  }
+}
 
 function withAuth(headersInit?: HeadersInit): Headers {
   const headers = new Headers(headersInit)
@@ -39,13 +53,13 @@ function withAuth(headersInit?: HeadersInit): Headers {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response = await fetch(BASE + path, { ...init, headers: withAuth(init?.headers) })
+  let response = await safeFetch(BASE + path, { ...init, headers: withAuth(init?.headers) })
 
   // 429 只读请求自动重试一次：限流偶尔打满时不应让整页列表变空白
   if (response.status === 429 && (!init?.method || init.method === 'GET')) {
     const waitSec = Math.min(Math.max(Number(response.headers.get('Retry-After') || 2), 1), 10)
     await new Promise((resolve) => setTimeout(resolve, waitSec * 1000))
-    response = await fetch(BASE + path, { ...init, headers: withAuth(init?.headers) })
+    response = await safeFetch(BASE + path, { ...init, headers: withAuth(init?.headers) })
   }
 
   if (response.status === 401 && !path.includes('/auth/login')) {
@@ -338,7 +352,7 @@ export async function uploadDocumentRaw(
   const headers = withAuth()
   headers.set('Content-Type', 'application/octet-stream')
 
-  const response = await fetch(`${BASE}/api/v1/documents/upload-raw?${params.toString()}`, {
+  const response = await safeFetch(`${BASE}/api/v1/documents/upload-raw?${params.toString()}`, {
     method: 'POST',
     headers,
     body: file,
@@ -509,7 +523,7 @@ export function uploadLostFoundImage(file: File): Promise<UploadedImage> {
  * <img>/window.open 无法带请求头，所以先取 blob 再转 URL；调用方负责 revoke。
  */
 export async function fetchAuthedObjectUrl(path: string): Promise<string> {
-  const response = await fetch(`${BASE}${path}`, { headers: withAuth() })
+  const response = await safeFetch(`${BASE}${path}`, { headers: withAuth() })
   if (response.status === 401) {
     clearSession()
     if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
@@ -536,7 +550,7 @@ export async function fetchAuthedObjectUrl(path: string): Promise<string> {
  * 调用方负责 URL.revokeObjectURL。
  */
 export async function fetchDocumentPreviewUrl(id: number): Promise<string> {
-  const response = await fetch(`${BASE}/api/v1/documents/${id}/preview`, {
+  const response = await safeFetch(`${BASE}/api/v1/documents/${id}/preview`, {
     headers: withAuth(),
   })
   if (response.status === 415) {
@@ -592,6 +606,14 @@ export function fetchAdminUsers(params: {
 export function updateAdminUser(id: number, payload: AdminUserUpdate): Promise<AdminUserItem> {
   return request<AdminUserItem>(`/api/v1/admin/users/${id}`, {
     method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function createAdminUser(payload: AdminUserCreate): Promise<AdminUserItem> {
+  return request<AdminUserItem>('/api/v1/admin/users', {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
