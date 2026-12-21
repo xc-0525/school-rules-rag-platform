@@ -3,6 +3,8 @@ import type {
   AdminUserItem,
   AdminUserPage,
   AdminUserUpdate,
+  AgentActionPage,
+  AgentConfirmation,
   AvailabilityInfo,
   ConversationDetail,
   ConversationPage,
@@ -16,6 +18,7 @@ import type {
   NoticeCategoryOption,
   NoticeItem,
   OcrStatus,
+  OnlineUserPage,
   OverviewData,
   RepairItem,
   ReservationItem,
@@ -617,6 +620,51 @@ export function createAdminUser(payload: AdminUserCreate): Promise<AdminUserItem
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
+}
+
+// ---------------- 在线用户（管理员） ----------------
+export function fetchOnlineUsers(activeWithinMinutes = 30): Promise<OnlineUserPage> {
+  return request<OnlineUserPage>(
+    `/api/v1/admin/online-users?active_within_minutes=${encodeURIComponent(String(activeWithinMinutes))}`,
+  )
+}
+
+// ---------------- Agent 标准化动作 & 用户确认 ----------------
+export function fetchAgentActions(): Promise<AgentActionPage> {
+  return request<AgentActionPage>('/api/v1/agent/actions')
+}
+
+/** 发起动作：只会返回待确认请求，不直接执行业务操作 */
+export function invokeAgentAction(
+  actionName: string,
+  params: Record<string, unknown> = {},
+): Promise<AgentConfirmation> {
+  return request<AgentConfirmation>(`/api/v1/agent/actions/${encodeURIComponent(actionName)}/invoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ params }),
+  })
+}
+
+export function getAgentConfirmation(confirmationId: string): Promise<AgentConfirmation> {
+  return request<AgentConfirmation>(
+    `/api/v1/agent/confirmations/${encodeURIComponent(confirmationId)}`,
+  )
+}
+
+/** 用户确认后执行（后端原子领取执行权，重复/并发只执行一次） */
+export function confirmAgentAction(confirmationId: string): Promise<AgentConfirmation> {
+  return request<AgentConfirmation>(
+    `/api/v1/agent/confirmations/${encodeURIComponent(confirmationId)}/confirm`,
+    { method: 'POST' },
+  )
+}
+
+export function cancelAgentAction(confirmationId: string): Promise<AgentConfirmation> {
+  return request<AgentConfirmation>(
+    `/api/v1/agent/confirmations/${encodeURIComponent(confirmationId)}/cancel`,
+    { method: 'POST' },
+  )
 }
 
 export function resetUserPassword(
