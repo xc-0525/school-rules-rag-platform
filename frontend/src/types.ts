@@ -466,6 +466,70 @@ export interface UnmatchedPage {
   total: number
 }
 
+// ---------------- 在线用户（管理员） ----------------
+
+export interface OnlineUserItem {
+  session_id: string
+  user_id: number
+  username: string
+  nickname: string
+  role: string
+  staff_scope: string
+  login_at: string | null
+  last_seen_at: string | null
+  expires_at: string | null
+  idle_seconds: number
+  online: boolean
+}
+
+export interface OnlineUserPage {
+  items: OnlineUserItem[]
+  total: number
+  unique_users: number
+  active_within_minutes: number
+  generated_at: string | null
+}
+
+export interface KickOnlineResponse {
+  kicked: boolean
+  session_id: string
+  user_id: number
+  username: string
+}
+
+// ---------------- Agent 标准化动作 & 用户确认 ----------------
+
+export interface AgentActionItem {
+  name: string
+  title: string
+  description: string
+  module: string
+  parameters: Record<string, any>
+  requires_confirmation: boolean
+  allowed: boolean
+}
+
+export interface AgentActionPage {
+  items: AgentActionItem[]
+  total: number
+}
+
+export interface AgentConfirmation {
+  confirmation_id: string
+  action: string
+  title: string
+  summary: string
+  params: Record<string, any>
+  status: string
+  requires_confirmation: boolean
+  created_at: string | null
+  expires_at: string | null
+  confirmed_at: string | null
+  completed_at: string | null
+  result: any
+  error: string | null
+}
+
 // ---------------- 运营看板（N-24） ----------------
 
 export interface TrendPoint {

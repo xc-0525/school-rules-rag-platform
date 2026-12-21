@@ -27,6 +27,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from fastapi import Header, HTTPException
 
@@ -154,7 +155,50 @@ class AuthTokenStore:
         # P0-3：用户级吊销截止（int 秒）。禁用/改密/降权后调用 revoke_all_for_user，
         # 该用户所有 iat <= 截止值的 token 一并失效——不再依赖"等 token 自然过期"。
         self._user_cutoffs: dict[int, int] = {}
+        # 在线会话表：session_id -> 会话快照。token 仍是无状态签名校验，
+        # 这里只记录"已签发且未过期/未吊销"的会话，供管理员查看在线用户与强制下线。
+        self._sessions: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _session_id(jti: str) -> str:
+        """对外暴露的会话标识：由 jti 单向派生，不泄露 token 内部字段。"""
+        return hashlib.sha256(jti.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _public_session(session: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in session.items() if not key.startswith("_")}
+
+    def _register_or_touch_locked(
+        self,
+        *,
+        jti: str,
+        payload: dict[str, Any],
+        user_id: int,
+        issued_at: int,
+        expires_at: float,
+        now_ts: float,
+    ) -> None:
+        """写入/刷新会话活跃时间（调用方必须已持有 _lock）。"""
+        if not jti:
+            return
+        session_id = self._session_id(jti)
+        session = self._sessions.get(session_id)
+        if session is None:
+            self._sessions[session_id] = {
+                "session_id": session_id,
+                "user_id": user_id,
+                "username": str(payload.get("u") or ""),
+                "nickname": str(payload.get("n") or ""),
+                "role": str(payload.get("r") or "student"),
+                "staff_scope": str(payload.get("sc") or ""),
+                "issued_at": float(issued_at),
+                "expires_at": float(expires_at),
+                "last_seen_at": now_ts,
+                "_jti": jti,
+            }
+        else:
+            session["last_seen_at"] = max(float(session.get("last_seen_at") or 0.0), now_ts)
 
     def issue(self, user: AuthUser) -> tuple[str, int]:
         now = int(time.time())
@@ -178,6 +222,17 @@ class AuthTokenStore:
             "jti": secrets.token_hex(8),
         }
         body = _b64e(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        now_ts = time.time()
+        with self._lock:
+            self._purge_locked(now_ts)
+            self._register_or_touch_locked(
+                jti=str(payload["jti"]),
+                payload=payload,
+                user_id=int(user.id),
+                issued_at=issued_at,
+                expires_at=float(payload["exp"]),
+                now_ts=now_ts,
+            )
         return f"{body}.{_sign(body, self._secret)}", self._ttl
 
     def resolve(self, token: str | None) -> AuthUser | None:
@@ -198,12 +253,13 @@ class AuthTokenStore:
             user_id = int(payload["sub"])
         except (KeyError, TypeError, ValueError):
             return None
-        if expires_at < time.time():
+        now_ts = time.time()
+        if expires_at < now_ts:
             return None
         issued_at = int(payload.get("iat") or 0)
         jti = str(payload.get("jti") or "")
         with self._lock:
-            self._purge_locked()
+            self._purge_locked(now_ts)
             if jti and jti in self._revoked:
                 return None
             # P0-3：iat <= 用户吊销截止的 token 一律拒绝（同秒签发的也拒绝，
@@ -211,6 +267,15 @@ class AuthTokenStore:
             cutoff = self._user_cutoffs.get(user_id)
             if cutoff is not None and issued_at <= cutoff:
                 return None
+            # 每次带 token 的请求刷新活跃时间；进程重启后首次使用有效 token 也会补登记
+            self._register_or_touch_locked(
+                jti=jti,
+                payload=payload,
+                user_id=user_id,
+                issued_at=issued_at,
+                expires_at=expires_at,
+                now_ts=now_ts,
+            )
         return AuthUser(
             id=user_id,
             username=str(payload.get("u") or ""),
@@ -225,7 +290,7 @@ class AuthTokenStore:
         )
 
     def revoke(self, token: str | None) -> None:
-        """登出：把 jti 加入吊销表（按 token 自身 exp 过期清理）。"""
+        """登出：把 jti 加入吊销表并移除会话（按 token 自身 exp 过期清理）。"""
         if not token or "." not in token:
             return
         body = token.partition(".")[0]
@@ -238,6 +303,7 @@ class AuthTokenStore:
             return
         with self._lock:
             self._revoked[jti] = float(payload.get("exp") or (time.time() + self._ttl))
+            self._sessions.pop(self._session_id(jti), None)
 
     def revoke_all_for_user(self, user_id: int) -> None:
         """P0-3：禁用/改密/降权后调用，该用户所有更早签发的 token 整批失效。
@@ -245,14 +311,55 @@ class AuthTokenStore:
         多 worker 场景仍按实例生效（与 jti 吊销表同 limitation）；跨实例
         精确失效需把 _user_cutoffs 换成 Redis（接口不变可直接替换）。
         """
+        target = int(user_id)
         with self._lock:
-            self._user_cutoffs[int(user_id)] = int(time.time())
+            self._user_cutoffs[target] = int(time.time())
+            for session_id in [
+                sid for sid, item in self._sessions.items() if int(item["user_id"]) == target
+            ]:
+                self._sessions.pop(session_id, None)
 
-    def _purge_locked(self) -> None:
-        now = time.time()
-        expired = [jti for jti, exp in self._revoked.items() if exp < now]
+    def list_sessions(self, now: float | None = None) -> list[dict[str, Any]]:
+        """当前仍在有效期内的会话快照（拷贝，不含内部 jti）。"""
+        now_ts = time.time() if now is None else float(now)
+        with self._lock:
+            self._purge_locked(now_ts)
+            sessions = [self._public_session(item) for item in self._sessions.values()]
+        sessions.sort(key=lambda item: (-float(item["last_seen_at"]), int(item["user_id"])))
+        return sessions
+
+    def revoke_session(self, session_id: str) -> dict[str, Any] | None:
+        """按会话标识强制下线：吊销对应 jti 并移除会话；不存在返回 None。"""
+        key = (session_id or "").strip()
+        if not key:
+            return None
+        with self._lock:
+            self._purge_locked()
+            session = self._sessions.pop(key, None)
+            if session is None:
+                return None
+            jti = str(session.get("_jti") or "")
+            if jti:
+                self._revoked[jti] = float(session["expires_at"])
+            return self._public_session(session)
+
+    def clear_sessions(self) -> None:
+        """清空在线会话表（测试隔离用，不影响 token 验签与吊销表）。"""
+        with self._lock:
+            self._sessions.clear()
+
+    def _purge_locked(self, now: float | None = None) -> None:
+        now_ts = time.time() if now is None else float(now)
+        expired = [jti for jti, exp in self._revoked.items() if exp < now_ts]
         for jti in expired:
             self._revoked.pop(jti, None)
+        stale = [
+            sid
+            for sid, item in self._sessions.items()
+            if float(item.get("expires_at") or 0) < now_ts
+        ]
+        for sid in stale:
+            self._sessions.pop(sid, None)
 
 
 auth_tokens = AuthTokenStore()

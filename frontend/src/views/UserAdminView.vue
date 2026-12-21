@@ -240,6 +240,15 @@
       </template>
     </el-dialog>
 
+    <!-- 通用确认组件：禁用/启用账号等敏感操作经 Agent 动作层二次确认后执行 -->
+    <ConfirmActionDialog
+      v-model="confirmVisible"
+      :request="confirmRequest"
+      :loading="confirmLoading"
+      @confirm="confirm"
+      @cancel="cancel"
+    />
+
     <!-- 新建账号：可直接创建业务处理人并分配业务域 -->
     <el-dialog v-model="createVisible" title="新建账号" width="450px" :close-on-click-modal="false">
       <div class="ua-form">
@@ -304,12 +313,25 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import ConfirmActionDialog from '../components/ConfirmActionDialog.vue'
 import { createAdminUser, fetchAdminUsers, resetUserPassword, updateAdminUser } from '../api/client'
+import { useConfirmation } from '../composables/useConfirmation'
 import { useAuthStore } from '../stores/auth'
 import { STAFF_SCOPE_OPTIONS, scopeLabel, userScopes } from '../utils/permissions'
 import type { AdminUserItem } from '../types'
 
 const auth = useAuthStore()
+
+const {
+  visible: confirmVisible,
+  loading: confirmLoading,
+  request: confirmRequest,
+  run: runAgentAction,
+  confirm,
+  cancel,
+} = useConfirmation({
+  onError: (message) => ElMessage.error(message),
+})
 
 const rows = ref<AdminUserItem[]>([])
 const total = ref(0)
@@ -448,11 +470,14 @@ function onKeywordInput() {
 async function toggleStatus(row: AdminUserItem, enabled: boolean) {
   switching.value = row.id
   try {
-    await updateAdminUser(row.id, { status: enabled ? 1 : 0 })
-    row.status = enabled ? 1 : 0
+    // 统一走 Agent 动作接口：先发起待确认请求，用户确认后才真正改状态
+    const done = await runAgentAction('admin_users.update', {
+      user_id: row.id,
+      status: enabled ? 1 : 0,
+    })
+    if (!done) return
     ElMessage.success(enabled ? `已启用 ${row.username}` : `已禁用 ${row.username}，该用户已掉线`)
-  } catch (error: any) {
-    ElMessage.error(error?.message || String(error))
+    await load()
   } finally {
     switching.value = null
   }

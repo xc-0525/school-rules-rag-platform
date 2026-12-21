@@ -69,6 +69,12 @@ const router = createRouter({
       meta: { title: '反馈工作台', requiresAdmin: true },
     },
     {
+      path: '/admin/online-users',
+      name: 'admin-online-users',
+      component: () => import('../views/OnlineUsersView.vue'),
+      meta: { title: '在线用户', requiresAdmin: true },
+    },
+    {
       path: '/about',
       name: 'about',
       component: () => import('../views/AboutView.vue'),

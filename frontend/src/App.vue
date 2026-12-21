@@ -76,6 +76,10 @@
             <el-icon><ChatLineSquare /></el-icon>
             <span>反馈工作台</span>
           </el-menu-item>
+          <el-menu-item v-if="auth.isAdmin" index="/admin/online-users">
+            <el-icon><Monitor /></el-icon>
+            <span>在线用户</span>
+          </el-menu-item>
           <el-menu-item v-if="auth.isAdmin" index="/admin/users">
             <el-icon><UserFilled /></el-icon>
             <span>用户管理</span>
@@ -185,6 +189,7 @@ import {
   DataAnalysis,
   Document,
   InfoFilled,
+  Monitor,
   Search,
   Suitcase,
   Tickets,
