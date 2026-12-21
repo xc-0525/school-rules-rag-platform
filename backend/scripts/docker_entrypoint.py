@@ -109,6 +109,39 @@ def wait_qdrant(timeout: float = 240.0) -> None:
     raise SystemExit(f"等待 Qdrant 超时：{last_error}")
 
 
+def run_script(script_name: str, *, timeout: float = 120.0) -> None:
+    """执行幂等迁移脚本；失败只打日志不阻断启动（与 seed 同一处理哲学）。"""
+    script = Path(__file__).resolve().parent / script_name
+    log(f"执行迁移 {script_name} ...")
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        log(f"{script_name} 超时（不阻断启动）")
+        return
+    for line in (result.stdout or "").splitlines():
+        log(line)
+    if result.returncode != 0:
+        stderr = (result.stderr or "").strip().splitlines()
+        log(f"{script_name} 失败（不阻断启动）：{stderr[-1] if stderr else '未知错误'}")
+
+
+def run_migrations() -> None:
+    """容器启动时自动执行幂等迁移：扩展表、公告字段、三角色/业务域、并发索引。"""
+    if not os.getenv("MYSQL_URL", "").strip():
+        return
+    for script_name in (
+        "apply_campus_service_migration.py",
+        "apply_notice_migration.py",
+        "apply_extension_migration.py",
+    ):
+        run_script(script_name)
+
+
 def seed_users() -> None:
     """P0-4：首启账号种子（幂等；弱口令/未配置时由脚本自行决定行为）。
 
@@ -138,6 +171,7 @@ def seed_users() -> None:
 
 def main() -> None:
     wait_mysql()
+    run_migrations()
     seed_users()
     wait_neo4j()
     wait_qdrant()

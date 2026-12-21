@@ -6,8 +6,12 @@
 #
 # Prerequisites:
 #   1) MySQL 8.0 service (MySQL80) running, database school_rules_rag created (sql/init_mysql.sql)
+#      existing DB / after pull, apply idempotent migrations:
+#      cd backend; python scripts/apply_campus_service_migration.py; python scripts/apply_notice_migration.py; python scripts/apply_extension_migration.py
 #   2) Neo4j running: powershell -ExecutionPolicy Bypass -File .\scripts\start_neo4j.ps1
 #   3) rules ingested once (backend stopped): cd backend; python scripts/ingest_rules.py --dir ../rules --reset
+#   4) DB pool / IO thread defaults now: DB_POOL_SIZE=10, DB_MAX_OVERFLOW=20, DB_POOL_TIMEOUT=10,
+#      DB_POOL_RECYCLE=1800, DB_THREAD_WORKERS=64 (override via env if needed)
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\start_backend.ps1

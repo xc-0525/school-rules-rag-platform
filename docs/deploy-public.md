@@ -37,16 +37,24 @@ vi .env
 #   MYSQL_ROOT_PASSWORD=强密码
 #   HTTP_PORT=80            # 服务器直接对外 80；本地测试保持 8080
 #   AUTH_REQUIRED=1
+#   可选并发调优：DB_POOL_SIZE=10 / DB_MAX_OVERFLOW=20 / DB_POOL_TIMEOUT=10 /
+#                 DB_POOL_RECYCLE=1800 / DB_THREAD_WORKERS=64（默认值已适配单 worker）
 
 # 2) 下载 BGE 模型到 ./models（profile=init，不会随默认 up 启动）
 docker compose run --rm model-download
 #   国内服务器网络慢时：在 .env 里加 HF_ENDPOINT=https://hf-mirror.com
 
 # 3) 构建并启动
+#    容器入口会自动按序执行幂等迁移（扩展表/公告字段/三角色 staff_scope/并发索引 012）与首启账号种子
 docker compose up -d --build
 
 # 4) 首次入库校规语料（后端已启动，Qdrant/Neo4j/MySQL 就绪后执行）
 docker compose run --rm ingest
+
+# 可选：手动补跑迁移（幂等，不影响已有数据）
+# docker compose run --rm backend python scripts/apply_campus_service_migration.py
+# docker compose run --rm backend python scripts/apply_notice_migration.py
+# docker compose run --rm backend python scripts/apply_extension_migration.py
 
 # 5) 检查（/health 返回 200；/ready 在 BGE 预热完成后返回 200）
 curl http://127.0.0.1/health
@@ -103,9 +111,12 @@ your-domain.com {
 git pull
 docker compose build backend frontend
 docker compose up -d
+# 容器入口会自动执行幂等迁移（008-012 增量：扩展表/公告字段/三角色业务域/并发索引）
 # 语料有更新时重新入库（会清空旧文档后重建）
 docker compose run --rm ingest
 ```
+
+> 部署形态注意：在线用户会话、Agent 确认请求与 token 吊销表现为**进程内存储**，当前 compose 为单 worker 部署；不要直接给 uvicorn 增加 `--workers`，否则在线列表/强制下线/确认确认结果会跨进程不一致（如确需多 worker，需先把这些状态迁移到 Redis/MySQL 共享存储）。
 
 备份：
 
@@ -139,6 +150,9 @@ docker compose down -v       # 连数据一起删除（慎用）
 | Qdrant 没有数据 | Docker 模式必须重新执行 `docker compose run --rm ingest`，本机嵌入式数据不会自动迁移 |
 | 前端 502 | backend 还没 healthy；`docker compose ps` 查看状态 |
 | SSE 一次性显示 | 检查是否经过了会缓冲的代理；本项目的 nginx 配置已设置 `proxy_buffering off` |
+| 在线用户/强制下线结果时有时无或确认请求找不到 | 多为多 worker/多实例部署导致进程内状态不一致；保持单 worker，或后续迁移 Redis/MySQL 共享存储 |
+| 数据库连接等待超时/503 | 调大 `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`（需满足 worker × 连接数 < MySQL `max_connections`）或检查慢查询；默认 10+20/10s 已适配单 worker |
+| 旧数据卷升级后缺新字段/索引 | 查看 `docker compose logs backend` 中 `[docker-entrypoint]` 迁移日志；可手动 `docker compose run --rm backend python scripts/apply_extension_migration.py` 幂等补跑 |
 | 内存不足 | 调小 Neo4j 的 `NEO4J_server_memory_heap_max__size`，或升级到 4C8G |
 
 ## 8. 安全清单
