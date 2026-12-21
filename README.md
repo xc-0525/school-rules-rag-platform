@@ -16,7 +16,7 @@
 
 ---
 
-## 📌 当前进度（2026-12-11 更新）
+## 📌 当前进度（2026-12-21 更新）
 
 > **两套可运行版本**：
 > 1. **极简版** [`backend/main.py`](backend/main.py)：单文件 MVP，Mock 双 Agent + DeepSeek 流式，40 项冒烟检查通过；
@@ -34,12 +34,16 @@
 | 文档上传 / 列表 / 详情 / 删除 API | ✅ `.md/.txt` + 文字版 PDF（base64）；扫描件自动 OCR（已实测，单页约 8s） | [`backend/app/api/v1/documents.py`](backend/app/api/v1/documents.py) |
 | 校规真实语料 | ✅ 21 篇（武昌理工学院官网公开制度，含违纪处分/学籍/宿舍/奖助/图书馆/一卡通），由 `fetch_rules.py` 抓取清洗 | [`rules/wut/`](rules/README.md) |
 | 语料抓取清洗脚本 | ✅ 三种页面模板抽取 → 去页面元信息 → 章节/条款结构化 → 输出可入库 Markdown | [`backend/scripts/fetch_rules.py`](backend/scripts/fetch_rules.py) |
-| Vue3 前端（问答 / 轨迹 / 历史 / 文档） | ✅ 已完成：SSE 流式问答 + Agent 轨迹 + 来源引用 + 会话历史 + 文档管理 | [`frontend/`](frontend/) |
-| 登录鉴权（admin / student） | ✅ 登录页 + 学生自助注册 + Bearer token + 按用户隔离会话；管理员才能上传/删除文档 | [`backend/app/services/auth.py`](backend/app/services/auth.py) |
+| Vue3 前端（问答 / 轨迹 / 历史 / 文档 / 校园服务 / 管理端） | ✅ 已完成：SSE 流式问答 + Agent 轨迹 + 来源引用 + 会话历史 + 文档管理 + 校园服务/公告/工单处理/反馈工作台/运营看板/用户管理/在线用户 | [`frontend/`](frontend/) |
+| 登录鉴权（student / staff / admin） | ✅ 登录页 + 学生自助注册 + Bearer token + 按用户隔离会话 + 三角色与 staff_scope 六业务域；文档/公告/反馈/在线用户等按角色与业务域鉴权 | [`backend/app/services/auth.py`](backend/app/services/auth.py) · [`backend/app/core/permissions.py`](backend/app/core/permissions.py) |
 | 工单闭环（N-01） | ✅ 提交 → 受理 → 记录进展 → 关闭；关闭必填处理意见、学生端可见；越权 404 | [`backend/app/services/tickets.py`](backend/app/services/tickets.py) |
 | 反馈与未命中工作台（N-25） | ✅ 点踩归因 → 已补语料 → 已复核；未命中问题按归一化聚合 | [`backend/app/services/feedback_admin.py`](backend/app/services/feedback_admin.py) |
 | 运营看板（N-24） | ✅ 提问量/活跃/拒答率/点赞率/P50-P95 + 未命中 Top，60 秒缓存 | [`backend/app/services/analytics.py`](backend/app/services/analytics.py) |
 | 身份画像（N-20） | ✅ 本科/专科口径分流；检索按文档适用对象过滤；未设置不硬猜 | [`backend/app/services/profile.py`](backend/app/services/profile.py) |
+| 三角色分权（student / staff / admin） | ✅ `staff_scope` 六业务域（报修/工单/预约/失物/公告/知识库）；路由守卫 + 菜单显隐 + 落地页；管理员可在用户管理新建账号并分配业务域 | [`backend/app/core/permissions.py`](backend/app/core/permissions.py) · [`frontend/src/utils/permissions.ts`](frontend/src/utils/permissions.ts) |
+| 在线用户（管理员） | ✅ 会话跟踪（登录登记/请求刷新/登出/吊销/强制下线移除）、活跃窗口统计、强制下线（二次确认） | [`backend/app/services/online_users.py`](backend/app/services/online_users.py) · [`frontend/src/views/OnlineUsersView.vue`](frontend/src/views/OnlineUsersView.vue) |
+| Agent 标准化动作 + 原子确认 | ✅ 44 个动作统一注册（`/api/v1/agent/*`）；所有代理动作强制二次确认（状态机 + TTL + 原子领取 + 归属校验）；前端 `ConfirmActionDialog` + `useConfirmation` 一处定义多处复用 | [`backend/app/services/agent_actions.py`](backend/app/services/agent_actions.py) · [`backend/app/services/confirmations.py`](backend/app/services/confirmations.py) |
+| 并发一致性加固 | ✅ 预约容量/工单幂等/报修日限/状态流转行锁修复；连接池与 IO 线程池可配置；死锁重试与 503 映射；MySQL 并发回归 10 项全绿，压测 6 项异常全部转 PASS、吞吐 +35%~+119% | [`backend/app/db/session.py`](backend/app/db/session.py) · [`docs/并发问题分析与重构方案.md`](docs/并发问题分析与重构方案.md) |
 | Docker 公网部署 | 🟡 Dockerfile ×2 + Compose + 部署文档已就绪；配置已通过 `docker compose config` 校验，待启动 Docker daemon 做镜像构建实测 | [`docker-compose.yml`](docker-compose.yml) · [`docs/deploy-public.md`](docs/deploy-public.md) |
 | 数据库建表脚本 | ✅ 已补齐，MySQL 8.0（11 基础表 + 5 迁移表，8.0.44 实测） | [`sql/init_mysql.sql`](sql/init_mysql.sql) |
 
@@ -60,7 +64,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_backend.ps1
 # 4) 可选：前端开发模式（改前端代码/热更新时用；日常演示直接用 8000 即可）
 powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
 # 浏览器：http://127.0.0.1:5173
-# 演示账号：admin（管理员）、student（学生）；初始口令由首启 seed 生成（启动日志打印一次，请立即修改），也可用 INIT_ADMIN_PASSWORD / INIT_STUDENT_PASSWORD 指定；旧固定口令已于 2026-11-07 作废（安全修复 P0-4）
+# 演示账号：admin（管理员）、student（学生）；业务处理人（staff）由管理员在「用户管理 → 新建账号」创建并分配业务域
+# 初始口令由首启 seed 生成（启动日志打印一次，请立即修改），也可用 INIT_ADMIN_PASSWORD / INIT_STUDENT_PASSWORD 指定；旧固定口令已于 2026-11-07 作废（安全修复 P0-4）
 # 登录页也支持自助注册（默认学生角色），可用新账号演示"自己的历史会话"
 ```
 
@@ -87,10 +92,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
 
 > 手动启动：`cd backend; uvicorn app.main:app --port 8000`（默认 mock 模式，秒起，适合离线兜底）。
 > 实际演示用 `start_backend.ps1` 时会自动设置 `AUTH_REQUIRED=1`（所有业务接口需带 Bearer token）。
-> 当前测试：**351 项自动化用例**，MySQL 8.0 环境复跑 **346 项通过、5 项按环境跳过**（Neo4j 未启动 3 / OCR 已安装 1 / 前端 dist 未构建 1；图引擎 + SSE + MySQL 落库/历史/反馈 + 文档解析 + PDF + Neo4j 图谱 + 上传接口校验 + 缓存/引用校验回归 + OCR 文本归一化 + multipart 路由 + 登录/注册/鉴权/会话隔离 + Tool Calling/多轮记忆 + 审查整改/融合闸门/工单确认 + 用户管理 + 列表筛选 + 密码策略/日志脱敏）；
+> 当前测试：**449 项自动化用例**，MySQL 8.0 环境复跑 **449 项通过、4 项按环境跳过**（Neo4j/OCR/dist 等环境依赖跳过；覆盖图引擎 + SSE + MySQL 落库/历史/反馈 + 文档解析 + PDF + Neo4j 图谱 + 上传接口校验 + 登录/注册/鉴权/会话隔离 + Tool Calling/多轮记忆 + 三角色分权/业务域 + 在线用户 + Agent 标准化动作/确认状态机 + 用户管理 + 列表筛选 + 密码策略/日志脱敏 + MySQL 并发一致性 10 项）；
 > 真实三库 + 真实 DeepSeek 已验证：答案同时带「知识图谱 · 文档/章节/条款」与「向量检索」两类来源。
+> 并发与质量验证见：[压力测试报告-高并发暴力压力测试.md](docs/压力测试报告-高并发暴力压力测试.md) · [并发问题分析与重构方案.md](docs/并发问题分析与重构方案.md) · [测试覆盖报告-在线用户与Agent确认模块.md](docs/测试覆盖报告-在线用户与Agent确认模块.md)。
 > 本轮已修复：降级答案不再进缓存、文档上传/删除后清空缓存、上传前预检 Neo4j 并在失败时回滚半成品、
-> 图谱标题引用校验误判、启动脚本固定全局 Python。
+> 图谱标题引用校验误判、启动脚本固定全局 Python；以及预约超卖/工单幂等重复/报修日限击穿/流转重复处理等并发缺陷。
 
 ### ⚠️ 已知限制与待补事项
 
@@ -108,6 +114,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
    仍未实现刷新令牌；注册未做邮箱验证/验证码/审核，适合课程演示，不适合直接公开上线；
    **鉴权默认开启**（`AUTH_REQUIRED=1`）：匿名只在显式 `DEV_MODE=1` 时放行，
    且使用独立的 `anonymous` 账号，不再回落 admin；
+   **在线会话表（在线用户/强制下线）与 Agent 确认请求表均为进程内存储**：单进程部署完全可用，多 worker 部署需共享存储（Redis/DB）或使用单 worker + 粘性会话；
 5. **Swagger UI 中的流式响应是“一次性显示”的**：想看打字机效果请用前端 <http://127.0.0.1:5173> 或 `curl -N`；
 6. **“语义缓存”实际是问题归一化 + 精确匹配**：答辩时建议称“问题归一化缓存”，真正的向量语义缓存是后续计划；
 7. 本地 MySQL 已从 5.5.11 升级到 **8.0.44**（服务名 `MySQL80`）：排序规则统一 `utf8mb4_0900_ai_ci`，
@@ -146,6 +153,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
 
 新增接口：`GET/POST /api/v1/tickets`、`POST /api/v1/tickets/{id}/transition`、`GET /api/v1/admin/feedback`、`POST /api/v1/admin/feedback/{id}/transition`、`GET /api/v1/admin/unmatched`、`POST /api/v1/admin/unmatched/{hash}/mark`、`GET /api/v1/admin/stats/overview`、`PATCH /api/v1/auth/profile`。
 数据库迁移：`sql/migrations/008-010`（列/索引/新表，只加不删，可重复执行；统一用 `backend/scripts/apply_extension_migration.py`）。
+
+### 2.2 最新迭代（2026-12）
+
+- **三角色分权**：`student / staff / admin` + `staff_scope` 六业务域（repair/ticket/reservation/lostfound/notice/knowledge）；集中权限判定在 `core/permissions.py`；前端路由守卫/菜单/落地页按角色与业务域显隐；管理员可在「用户管理 → 新建账号」直接创建业务处理人并分配业务域；用户管理支持启用/禁用/改角色/重置密码，业务域或角色变更后旧 token 立即失效。
+- **在线用户**：管理员侧栏「在线用户」页面展示在线会话/用户数/最近活跃时间，支持活跃窗口筛选与强制下线；会话随登录登记、请求刷新、登出/禁用/改密/强踢自动失效。
+- **Agent 标准化动作 + 原子确认**：44 个用户可操作能力统一注册为 `module.action` 并通过 `/api/v1/agent/actions` 暴露；`invoke` 仅生成待确认请求（不直接执行），必须由同一登录用户 `confirm` 后原子执行一次（TTL、归属校验、并发单次、取消/过期/执行失败状态机）；前端抽出纯展示原子组件 `ConfirmActionDialog.vue` 与组合式 `useConfirmation.ts`，在线用户「强制下线」与用户管理「启用/禁用」共用同一套确认逻辑。
+- **并发一致性加固**：修复 MySQL 写路径并发缺陷——预约容量超卖、工单幂等重复、报修日限额击穿、状态流转/审核重复处理；统一使用用户行锁/目标行 `FOR UPDATE` 与首条 SQL 锁定读；连接池（默认 10+20/10s）与 IO 线程池（默认 64）可配置，退出释放连接池，死锁/超时映射 503；新增 `011_staff_scope.sql`、`012_concurrency_indexes.sql` 迁移与 `tests/test_concurrency_mysql.py`（10 项 MySQL 并发回归）。
+- **质量与测试**：当前 449 项自动化用例（MySQL 8.0 复跑 449 通过、4 项环境跳过）；并发压测详见 [压力测试报告](docs/压力测试报告-高并发暴力压力测试.md) 与 [并发问题分析与重构方案](docs/并发问题分析与重构方案.md)。
 
 ## 三、系统架构
 
@@ -402,6 +417,7 @@ curl -N -X POST http://127.0.0.1:8000/chat \
 mysql -u root -p --default-character-set=utf8mb4 < sql/init_mysql.sql
 
 # 2) 补齐 5 张扩展表（校园服务 / 反馈未命中）与生命周期字段
+#    （apply_extension_migration.py 同时包含 011 staff_scope 业务域、012 并发查询索引，幂等可重复执行）
 cd backend
 python scripts/apply_campus_service_migration.py
 python scripts/apply_notice_migration.py
@@ -469,6 +485,14 @@ LLM_MODE=deepseek
 
 # MySQL
 MYSQL_URL=mysql+pymysql://root:你的密码@127.0.0.1:3306/school_rules_rag?charset=utf8mb4
+
+# 数据库连接池 / IO 线程池（并发调优；有默认值，可按部署环境覆盖）
+# 约束：worker 数 × (DB_POOL_SIZE + DB_MAX_OVERFLOW) < MySQL max_connections - 10
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT=10
+DB_POOL_RECYCLE=1800
+DB_THREAD_WORKERS=64
 
 # Qdrant 本地嵌入式 + 本机 BGE 模型
 QDRANT_PATH=./data/qdrant
@@ -642,7 +666,7 @@ school-rules-rag-platform/
 │   │   ├── services/        #   LLM / Qdrant+BGE / Neo4j / MySQL / 语义缓存适配器
 │   │   ├── db/              #   SQLAlchemy 模型与引擎
 │   │   └── schemas/         #   Pydantic 模型
-│   ├── tests/               # ✅ 351 项测试（图引擎 + SSE + MySQL + 解析器 + PDF + Neo4j + 鉴权/注册 + Tool/Memory + 缓存/引用/OCR + 筛选/密码策略回归）
+│   ├── tests/               # ✅ 449 项测试（图引擎 + SSE + MySQL + 解析器 + PDF + Neo4j + 鉴权/注册 + Tool/Memory + 缓存/引用/OCR + 筛选/密码策略 + 三角色/在线用户/Agent 确认 + MySQL 并发一致性回归）
 │   ├── scripts/
 │   │   ├── ingest_rules.py  # ✅ 校规文档入库（MySQL + Qdrant + Neo4j）
 │   │   ├── fetch_rules.py   # ✅ 抓取官网校规并清洗成可入库 Markdown
@@ -654,13 +678,15 @@ school-rules-rag-platform/
 │   └── README.md
 ├── frontend/                # ✅ Vue3 + Vite 前端
 │   ├── src/
-│   │   ├── api/             #   SSE 解析 + REST 客户端
-│   │   ├── components/      #   消息气泡 / Agent 轨迹 / 来源引用
-│   │   ├── stores/          #   Pinia 会话状态
-│   │   └── views/           #   问答 / 历史 / 文档 / 关于
+│   │   ├── api/             #   SSE 解析 + REST 客户端（含 Agent 动作/确认接口）
+│   │   ├── components/      #   消息气泡 / Agent 轨迹 / 来源引用 / ConfirmActionDialog（通用确认原子组件）
+│   │   ├── composables/     #   useConfirmation（发起→确认/取消→执行结果，业务无关）
+│   │   ├── stores/          #   Pinia 会话状态 / 鉴权与业务域
+│   │   └── views/           #   问答 / 历史 / 服务 / 公告 / 文档 / 用户管理 / 工单 / 反馈 / 看板 / 在线用户
 │   └── vite.config.ts       #   /api、/health 代理到 8000
 ├── sql/
-│   └── init_mysql.sql       # ✅ 建表 + 种子数据（MySQL 8.0）
+│   ├── init_mysql.sql       # ✅ 建表 + 种子数据（MySQL 8.0）
+│   └── migrations/          # ✅ 增量迁移（002-012：含 staff_scope 业务域、并发查询索引）
 ├── scripts/
 │   ├── start_neo4j.ps1      # ✅ 启动本机 Neo4j
 │   ├── start_neo4j.cmd
@@ -668,7 +694,10 @@ school-rules-rag-platform/
 │   └── start_frontend.ps1   # ✅ 启动 Vue3 前端（自动检查 npm install）
 ├── docs/
 │   ├── architecture-v2.md   # ✅ v2 架构 / 图设计 / 排期
-│   └── frontend-design.md   # ✅ 前端设计说明（页面 / SSE / 上传）
+│   ├── frontend-design.md   # ✅ 前端设计说明（页面 / SSE / 上传）
+│   ├── 测试覆盖报告-在线用户与Agent确认模块.md
+│   ├── 压力测试报告-高并发暴力压力测试.md
+│   └── 并发问题分析与重构方案.md
 ├── LICENSE
 └── README.md
 ```
@@ -711,13 +740,14 @@ school-rules-rag-platform/
   - **Vue3 + Vite 前端**：登录页、SSE 流式问答、Agent 轨迹面板、来源引用、点赞点踩、会话历史、文档管理；
   - **登录鉴权 + 学生自助注册**：admin/student 演示账号、学生注册后自动登录、Bearer token、按用户隔离会话、管理员才能上传/删除文档；
   - **校园服务**：寝室报修 / 图书馆预约（按时段容量占位，余量实时显示）/ 失物招领（先审后发，驳回须选原因）/ 校园公告；
-  - **用户管理（仅管理员）**：用户分页检索、改昵称/角色/状态、重置密码；改密或降权后旧 token 立即失效，
-    并有防自锁护栏（不能改自己的角色与状态、不能把最后一个可用管理员降级）；
+  - **用户管理（仅管理员）**：用户分页检索、改昵称/角色/业务域/状态、新建账号（可直接创建业务处理人）、重置密码；改密或降权后旧 token 立即失效，
+    并有防自锁护栏（不能改自己的角色、业务域与状态、不能把最后一个可用管理员降级）；
   - **Agent 能力**：日期锚定（跨天追问不再算错"明天"）、取消/预约草稿续办、办理意图确定性兜底、
     语义缓存按用户隔离、拒答话术分场景、引用校验状态可见；
   - **本轮回归修复**：降级答案不进缓存、上传/删除后清空缓存、上传前 Neo4j 预检 + 失败回滚、
     图谱证据标题引用校验、启动脚本固定全局 Python、Neo4j driver 复用、multipart 路由 OpenAPI 修复；
-  - 351 项自动化测试（MySQL 8.0 复跑 346 通过、5 项按环境跳过）
+  - **2026-12 迭代**：三角色分权（student/staff/admin + staff_scope 六业务域）；在线用户与强制下线；Agent 44 个标准化动作 + 原子二次确认体系（通用确认组件/组合式复用）；并发一致性重构（预约容量/工单幂等/报修限额/流转重复处理行锁修复、连接池与 IO 线程池可配置、死锁重试与 503 映射、并发索引迁移 012）；
+  - **449 项自动化测试**（MySQL 8.0 复跑 449 通过、4 项按环境跳过）；并发压测复验 6 项异常全部 PASS，吞吐提升 35%~119%
 
 ### 🚧 进行中
 
@@ -726,11 +756,11 @@ school-rules-rag-platform/
 
 ### 📋 后续计划
 
-- 刷新令牌与更细的业务角色（当前为 HMAC 无状态 token + 管理员/学生两级，已支持管理员改角色/状态/重置密码）
-- 工单处理台（当前学生可提交、管理员可看，但流转与处理意见尚未落到界面）
+- 刷新令牌、邮箱验证/验证码与注册审核（当前为 HMAC 无状态 token + 学生/业务处理人/管理员三角色与六业务域）
+- 在线会话表与 Agent 确认请求表迁移共享存储（Redis/DB），支持多 worker 横向扩展（当前为进程内存储，单 worker 适用）
 - 真正的问题语义缓存（embedding 相似度，当前是归一化精确匹配）
-- 文档管理后台、标签、公告模块
-- 真实校规文档替换 `rules/` 样例并重新入库
+- DOCX 解析、扫描件 OCR 人工校对流程
+- 审计日志持久化、文档上传分片/对象存储（当前为原始字节流上传）
 - 答辩材料：PPT、实验报告、演示视频
 
 ## 九、分支与提交约定
@@ -743,6 +773,7 @@ school-rules-rag-platform/
 4. **合并即删分支**：改动分支合并完成后立即删除（`git branch -d <branch>`）。若因远端同名分支滞后导致 `-d` 拒绝，先用 `git rev-list --count main..<branch>` 确认独有提交为 0，再用 `-D` 删除。
 5. **不留僵尸分支**：定期清理已合并分支；确需保留的旧分支，先建 `refs/archive/<branch>` 归档引用或转成 `archive/<主题>` tag，再删除同名分支。
 6. **并行开发用 worktree**：`git worktree add` 拉出独立目录，任务合并后 `git worktree remove`，避免分支被工作树长期占用。
+7. **重要节点打 tag 便于回退**：合并后为关键基线打注释标签（如 `git tag -a backup-<主题> <commit>`），需要回退时可直接 `git reset --hard backup-<主题>` 或从标签拉修复分支。
 
 ## 十、开源协议
 
