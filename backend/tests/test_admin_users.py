@@ -33,6 +33,7 @@ MYSQL_URL = os.getenv(
 PREFIX = "uitest_"
 ADMIN_NAME = f"{PREFIX}admin"
 STUDENT_NAME = f"{PREFIX}stu"
+STAFF_NAME = f"{PREFIX}staff"
 BASE_PASSWORD = "uitest-pass-123"
 
 
@@ -65,13 +66,13 @@ def cleanup_test_users() -> None:
             cursor.execute("DELETE FROM users WHERE username LIKE %s", (f"{PREFIX}%",))
 
 
-def create_user(username: str, role: str, status: int = 1) -> int:
+def create_user(username: str, role: str, status: int = 1, staff_scope: str = "") -> int:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO users (username, password, nickname, role, status, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, NOW())",
-                (username, hash_password(BASE_PASSWORD), username, role, status),
+                "INSERT INTO users (username, password, nickname, role, staff_scope, status, updated_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, NOW())",
+                (username, hash_password(BASE_PASSWORD), username, role, staff_scope, status),
             )
             return int(cursor.lastrowid)
 
@@ -80,12 +81,13 @@ def user_row(user_id: int) -> dict:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id, username, nickname, role, status FROM users WHERE id = %s", (user_id,)
+                "SELECT id, username, nickname, role, staff_scope, status FROM users WHERE id = %s",
+                (user_id,),
             )
             row = cursor.fetchone()
             return {
                 "id": row[0], "username": row[1], "nickname": row[2],
-                "role": row[3], "status": int(row[4]),
+                "role": row[3], "staff_scope": row[4] or "", "status": int(row[5]),
             }
 
 
@@ -219,6 +221,65 @@ class AdminUsersApiTests(unittest.TestCase):
             "/api/v1/admin/users/99999999", headers=self.admin_headers, json={"nickname": "x"}
         )
         self.assertEqual(response.status_code, 404, response.text)
+
+    # ---------------- 业务处理人（staff）业务域 ----------------
+    def test_assign_staff_scope_normalizes_and_revokes_old_token(self) -> None:
+        staff_id = create_user(STAFF_NAME, "staff", staff_scope="ticket")
+        old_headers = headers(token_for(staff_id, STAFF_NAME, "staff"))
+        self.assertEqual(self.client.get("/api/v1/auth/me", headers=old_headers).status_code, 200)
+
+        response = self.client.patch(
+            f"/api/v1/admin/users/{staff_id}",
+            headers=self.admin_headers,
+            json={"role": "staff", "staff_scope": "notice, ticket ,ticket"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["staff_scope"], "ticket,notice")
+        self.assertEqual(user_row(staff_id)["staff_scope"], "ticket,notice")
+
+        # 业务域变化计入权限变更：旧 token 立即失效，必须重新登录拿新域
+        blocked = self.client.get("/api/v1/auth/me", headers=old_headers)
+        self.assertEqual(blocked.status_code, 401, blocked.text)
+        login = self.client.post(
+            "/api/v1/auth/login", json={"username": STAFF_NAME, "password": BASE_PASSWORD}
+        )
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(login.json()["user"]["staff_scope"], "ticket,notice")
+
+    def test_staff_scope_validation_and_self_guard(self) -> None:
+        staff_id = create_user(STAFF_NAME, "staff", staff_scope="ticket")
+        # 非法业务域 → 400
+        bad = self.client.patch(
+            f"/api/v1/admin/users/{staff_id}",
+            headers=self.admin_headers,
+            json={"role": "staff", "staff_scope": "root"},
+        )
+        self.assertEqual(bad.status_code, 400, bad.text)
+        # 业务处理人必须至少分配一个业务域 → 400
+        empty = self.client.patch(
+            f"/api/v1/admin/users/{staff_id}",
+            headers=self.admin_headers,
+            json={"role": "staff", "staff_scope": " , "},
+        )
+        self.assertEqual(empty.status_code, 400, empty.text)
+        self.assertIn("至少分配一个业务域", empty.json()["detail"])
+        # 非 staff 角色不能分配业务域 → 400
+        not_staff = self.client.patch(
+            f"/api/v1/admin/users/{self.student_id}",
+            headers=self.admin_headers,
+            json={"staff_scope": "ticket"},
+        )
+        self.assertEqual(not_staff.status_code, 400, not_staff.text)
+        # 管理员改自己的角色/业务域 → 400（不能改自己）
+        own = self.client.patch(
+            f"/api/v1/admin/users/{self.admin_id}",
+            headers=self.admin_headers,
+            json={"role": "staff", "staff_scope": "ticket"},
+        )
+        self.assertEqual(own.status_code, 400, own.text)
+        self.assertIn("自己", own.json()["detail"])
+        self.assertEqual(user_row(self.admin_id)["role"], "admin")
+        self.assertEqual(user_row(self.admin_id)["staff_scope"], "")
 
     # ---------------- 状态与令牌 ----------------
     def test_disable_user_blocks_login_and_revokes_token(self) -> None:
