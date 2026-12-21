@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -15,6 +16,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 
 from app.agents.graph import build_graph
 from app.api.v1.auth import build_router as build_auth_router
@@ -35,6 +38,7 @@ from app.core.config import BASE_DIR, Settings
 from app.core.executors import shutdown_ingest_pool
 from app.core.ratelimit import RateLimiter
 from app.core.request_context import RequestIdFilter, install_request_id
+from app.db import session as db_session
 from app.services.auth import resolve_token
 from app.services.container import Services, build_services
 
@@ -53,6 +57,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     logger = logging.getLogger("app.main")
     settings = settings or Settings.from_env()
     services = services or build_services(settings)
+    # 连接池参数按 Settings 注入（即使测试不经过 lifespan 也生效；参数未变时复用已有引擎）
+    db_session.configure_pool(
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle,
+    )
     nodes, entry = build_graph(settings)
     logger.info(
         "create_app modes vector=%s graph=%s llm=%s auth=%s dev_mode=%s tools=%s",
@@ -75,10 +86,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        """启动预热：真实 Qdrant 模式下提前加载 BGE 模型 + 建好种子集合。
+        """启动预热 + 并发基础设施初始化；退出时释放连接池/线程池/外部依赖。"""
+        io_executor: ThreadPoolExecutor | None = None
+        if settings.db_thread_workers > 0:
+            io_executor = ThreadPoolExecutor(
+                max_workers=max(1, int(settings.db_thread_workers)),
+                thread_name_prefix="app-io",
+            )
+            asyncio.get_running_loop().set_default_executor(io_executor)
 
-        BGE 首次加载约 1~2 分钟，预热后问答才不会被首次加载拖慢。
-        """
         if settings.vector_mode == "qdrant":
             try:
                 await asyncio.to_thread(services.vector.ensure_ready)
@@ -91,7 +107,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             app.state.vector_ready = True
         yield
 
-        # 应用退出：关闭复用的 Neo4j driver / Qdrant 本地客户端 / 入库线程池
+        # 应用退出：关闭复用的 Neo4j driver / Qdrant 本地客户端 / 入库线程池 / DB 连接池
         for service in (services.graph, services.vector):
             close = getattr(service, "close", None)
             if close is None:
@@ -100,7 +116,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 close()
             except Exception:  # noqa: BLE001
                 pass
+        db_session.dispose_all()
         shutdown_ingest_pool()
+        if io_executor is not None:
+            io_executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
         title=f"{settings.app_name} · v2",
@@ -119,6 +138,21 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         ),
     )
     install_request_id(app)
+
+    @app.exception_handler(SATimeoutError)
+    async def db_pool_timeout_handler(request: Request, exc: SATimeoutError):
+        """连接池等待超时：返回 503 而不是 500，提示客户端稍后重试。"""
+        logger.warning("DB 连接池等待超时 path=%s", request.url.path)
+        return JSONResponse(status_code=503, content={"detail": "服务繁忙，请稍后重试"})
+
+    @app.exception_handler(OperationalError)
+    async def db_operational_handler(request: Request, exc: OperationalError):
+        if db_session.is_deadlock_or_lock_timeout(exc):
+            logger.warning("DB 锁竞争/死锁 path=%s err=%s", request.url.path, exc)
+            return JSONResponse(status_code=503, content={"detail": "系统繁忙，请稍后重试"})
+        logger.error("DB 操作异常 path=%s err=%s", request.url.path, exc)
+        return JSONResponse(status_code=503, content={"detail": "数据库服务暂不可用，请稍后重试"})
+
     app.state.settings = settings
     app.state.services = services
     app.state.nodes = nodes
