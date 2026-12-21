@@ -9,7 +9,9 @@ export interface UserInfo {
   id: number
   username: string
   nickname?: string | null
-  role: 'admin' | 'student' | string
+  role: 'admin' | 'staff' | 'student' | string
+  /** 业务域（仅 staff 生效，逗号分隔）：repair/ticket/reservation/lostfound/notice/knowledge */
+  staff_scope?: string
   /** N-20 身份画像：本科/专科口径不同，检索与提示词按它调整 */
   education_level?: 'unset' | 'undergraduate' | 'junior' | string
   education_label?: string
@@ -358,6 +360,7 @@ export interface AdminUserItem {
   username: string
   nickname: string
   role: string
+  staff_scope?: string
   status: number
   education_level?: string
   college?: string | null
@@ -377,6 +380,7 @@ export interface AdminUserPage {
 export interface AdminUserUpdate {
   nickname?: string
   role?: string
+  staff_scope?: string
   status?: number
   education_level?: string
   college?: string

@@ -13,51 +13,82 @@
       </div>
 
       <el-menu :default-active="activeMenu" router class="app-menu">
-        <li class="menu-group">智能问答</li>
-        <el-menu-item index="/chat">
-          <el-icon><ChatDotRound /></el-icon>
-          <span>智能问答</span>
-        </el-menu-item>
-        <el-menu-item index="/history">
-          <el-icon><Clock /></el-icon>
-          <span>会话历史</span>
-        </el-menu-item>
+        <!-- 业务处理人：只显示自己业务域对应的页面 -->
+        <template v-if="auth.isStaff">
+          <li class="menu-group">业务处理</li>
+          <el-menu-item v-if="auth.hasScope('repair')" index="/services?tab=repairs">
+            <el-icon><Tools /></el-icon>
+            <span>寝室报修</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('ticket')" index="/admin/tickets">
+            <el-icon><Tickets /></el-icon>
+            <span>工单处理</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('reservation')" index="/services?tab=reservations">
+            <el-icon><Calendar /></el-icon>
+            <span>图书馆预约</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('lostfound')" index="/services?tab=lostfound">
+            <el-icon><Search /></el-icon>
+            <span>失物招领审核</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('notice')" index="/notices">
+            <el-icon><Bell /></el-icon>
+            <span>校园公告</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('knowledge')" index="/documents">
+            <el-icon><Document /></el-icon>
+            <span>知识库文档</span>
+          </el-menu-item>
+        </template>
 
-        <li class="menu-group">校园服务</li>
-        <el-menu-item index="/notices">
-          <el-icon><Bell /></el-icon>
-          <span>校园公告</span>
-        </el-menu-item>
-        <el-menu-item index="/services">
-          <el-icon><Suitcase /></el-icon>
-          <span>校园服务</span>
-        </el-menu-item>
+        <template v-else>
+          <li class="menu-group">智能问答</li>
+          <el-menu-item index="/chat">
+            <el-icon><ChatDotRound /></el-icon>
+            <span>智能问答</span>
+          </el-menu-item>
+          <el-menu-item index="/history">
+            <el-icon><Clock /></el-icon>
+            <span>会话历史</span>
+          </el-menu-item>
 
-        <li class="menu-group">系统</li>
-        <el-menu-item v-if="auth.isAdmin" index="/admin/dashboard">
-          <el-icon><DataAnalysis /></el-icon>
-          <span>运营看板</span>
-        </el-menu-item>
-        <el-menu-item v-if="auth.isAdmin" index="/admin/tickets">
-          <el-icon><Tickets /></el-icon>
-          <span>工单处理</span>
-        </el-menu-item>
-        <el-menu-item v-if="auth.isAdmin" index="/admin/feedback">
-          <el-icon><ChatLineSquare /></el-icon>
-          <span>反馈工作台</span>
-        </el-menu-item>
-        <el-menu-item v-if="auth.isAdmin" index="/admin/users">
-          <el-icon><UserFilled /></el-icon>
-          <span>用户管理</span>
-        </el-menu-item>
-        <el-menu-item index="/documents">
-          <el-icon><Document /></el-icon>
-          <span>文档管理</span>
-        </el-menu-item>
-        <el-menu-item index="/about">
-          <el-icon><InfoFilled /></el-icon>
-          <span>关于与状态</span>
-        </el-menu-item>
+          <li class="menu-group">校园服务</li>
+          <el-menu-item index="/notices">
+            <el-icon><Bell /></el-icon>
+            <span>校园公告</span>
+          </el-menu-item>
+          <el-menu-item index="/services">
+            <el-icon><Suitcase /></el-icon>
+            <span>校园服务</span>
+          </el-menu-item>
+
+          <li class="menu-group">系统</li>
+          <el-menu-item v-if="auth.isAdmin" index="/admin/dashboard">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>运营看板</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.hasScope('ticket')" index="/admin/tickets">
+            <el-icon><Tickets /></el-icon>
+            <span>工单处理</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.isAdmin" index="/admin/feedback">
+            <el-icon><ChatLineSquare /></el-icon>
+            <span>反馈工作台</span>
+          </el-menu-item>
+          <el-menu-item v-if="auth.isAdmin" index="/admin/users">
+            <el-icon><UserFilled /></el-icon>
+            <span>用户管理</span>
+          </el-menu-item>
+          <el-menu-item index="/documents">
+            <el-icon><Document /></el-icon>
+            <span>文档管理</span>
+          </el-menu-item>
+          <el-menu-item index="/about">
+            <el-icon><InfoFilled /></el-icon>
+            <span>关于与状态</span>
+          </el-menu-item>
+        </template>
       </el-menu>
 
       <div class="aside-footer">
@@ -87,7 +118,7 @@
           <span v-if="health?.llm_configured" class="meta-chip is-muted">DeepSeek</span>
           <span v-if="health" class="meta-chip is-muted">{{ health.graph.agent_node_count }} Agent 节点</span>
           <span v-if="auth.user" class="meta-chip is-brand" style="cursor: pointer" title="点击修改身份信息" @click="openProfile">
-            {{ auth.isAdmin ? '管理员' : auth.educationLabel }} · {{ auth.displayName }}
+            {{ auth.roleLabel }} · {{ auth.displayName }}
           </span>
           <el-button link type="primary" @click="refresh">刷新</el-button>
           <el-button link type="danger" @click="handleLogout">退出</el-button>
@@ -139,14 +170,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   Bell,
+  Calendar,
   ChatDotRound,
   ChatLineSquare,
   Clock,
   DataAnalysis,
   Document,
   InfoFilled,
+  Search,
   Suitcase,
   Tickets,
+  Tools,
   UserFilled,
 } from '@element-plus/icons-vue'
 import NoticeBanner from './components/NoticeBanner.vue'
@@ -159,7 +193,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const health = ref<HealthInfo | null>(null)
-const activeMenu = computed(() => route.path)
+const activeMenu = computed(() => route.fullPath)
 const isLoginPage = computed(() => route.path === '/login')
 
 async function refresh() {
@@ -219,6 +253,7 @@ onMounted(async () => {
   if (
     auth.isLoggedIn &&
     !auth.isAdmin &&
+    !auth.isStaff &&
     auth.needsProfile &&
     !sessionStorage.getItem(PROFILE_PROMPT_KEY)
   ) {

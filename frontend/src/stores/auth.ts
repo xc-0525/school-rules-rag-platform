@@ -7,6 +7,7 @@ import {
   updateProfile as apiUpdateProfile,
 } from '../api/client'
 import { clearSession, getToken, getUser, setSession } from '../utils/session'
+import { hasScope, landingRoute, userScopes } from '../utils/permissions'
 import { useChatStore } from './chat'
 import type { UserInfo } from '../types'
 
@@ -19,6 +20,16 @@ export const useAuthStore = defineStore('auth', {
   getters: {
     isLoggedIn: (state) => !!state.token,
     isAdmin: (state) => state.user?.role === 'admin',
+    isStaff: (state) => state.user?.role === 'staff',
+    /** 当前用户可用业务域（admin 为全部，student 为空） */
+    staffScopes: (state) => userScopes(state.user),
+    hasScope: (state) => (scope: string) => hasScope(state.user, scope),
+    landingRoute: (state) => landingRoute(state.user),
+    roleLabel: (state) => {
+      if (state.user?.role === 'admin') return '管理员'
+      if (state.user?.role === 'staff') return '业务处理人'
+      return state.user?.education_label || '未设置'
+    },
     displayName: (state) => state.user?.nickname || state.user?.username || '未登录',
     /** 身份画像未设置：登录后引导补全（不硬猜学历） */
     needsProfile: (state) =>
