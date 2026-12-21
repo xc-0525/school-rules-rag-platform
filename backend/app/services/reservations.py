@@ -21,9 +21,10 @@ import threading
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.core.config import Settings
+from app.db.session import is_deadlock_or_lock_timeout, retry_on_deadlock
 
 # 时段编码 → 展示名（固定三段，扩展新时段只需改这张表 + 迁移）
 RESERVATION_SLOTS: dict[str, str] = {
@@ -258,17 +259,45 @@ def create_reservation(
             row = _mock_reservations[-1]
             return _decorate_reservation(dict(row), _mock_location_by_id(location_id))
 
+    try:
+        return retry_on_deadlock(
+            lambda: _create_reservation_db(
+                settings, user_id, location_id, target, slot, max_active
+            )
+        )
+    except OperationalError as exc:
+        if is_deadlock_or_lock_timeout(exc):
+            raise SlotConflictError(-1, "当前预约人数较多，请稍后重试") from exc
+        raise
+
+
+def _create_reservation_db(
+    settings: Settings,
+    user_id: int,
+    location_id: int,
+    target: date,
+    slot: str,
+    max_active: int,
+) -> dict[str, Any]:
+    """MySQL 预约写事务：用户行锁 → 位置行锁 → 锁后当前读校验 → 插入。"""
     from app.db.models import LocationReservation, ReservableLocation
-    from app.db.session import new_session
+    from app.db.session import lock_user_row, new_session
 
     with new_session(settings.mysql_url) as session:
-        # 位置存在且开放
-        location = session.get(ReservableLocation, location_id)
-        if location is None or not location.is_active:
+        # 1) 用户级排他锁：同用户并发预约不同位置也不能击穿配额
+        lock_user_row(session, user_id)
+
+        # 2) 位置行锁定读作为位置级第一条 SQL；杜绝锁前非锁定读建立旧快照
+        locked = (
+            session.query(ReservableLocation)
+            .filter(ReservableLocation.id == location_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if locked is None or not locked.is_active:
             raise ReservationRuleError("位置不存在或暂未开放预约")
 
-        # 用户配额：只统计“今天及以后”的有效预约
-        # （过期未履约的记录若继续占配额，用户取消完仍会被判满，实测踩到）
+        # 3) 持锁后首次一致性读即最新已提交快照：配额 / 判重 / 容量均准确
         today_iso = date.today().isoformat()
         active_count = (
             session.query(LocationReservation)
@@ -284,15 +313,6 @@ def create_reservation(
                 f"您已有 {active_count} 个有效预约，最多同时保留 {max_active} 个；请先取消或等待使用"
             )
 
-        # 第一道防线：锁位置行，锁内检查目标时段
-        # （FOR UPDATE 在 MySQL 上对 location 主键行加排他锁，事务结束释放）
-        locked = (
-            session.query(ReservableLocation)
-            .filter(ReservableLocation.id == location_id)
-            .with_for_update()
-            .one()
-        )
-        # 同一用户在同一位置同一时段不重复预约（否则会白占名额）
         mine = (
             session.query(LocationReservation)
             .filter(
@@ -309,7 +329,6 @@ def create_reservation(
                 int(mine.id), "你在该时段已经预约过这个位置，无需重复预约"
             )
 
-        # 容量校验：锁内计数，保证“查余量 + 插入”原子（uk_slot 唯一键已按容量模型移除）
         capacity = max(1, int(getattr(locked, "capacity", 1) or 1))
         used = (
             session.query(LocationReservation)
@@ -338,7 +357,6 @@ def create_reservation(
         try:
             session.commit()
         except IntegrityError as exc:
-            # 兜底：并发下若计数与插入之间出现异常写入，仍映射为 409 而不是 500
             session.rollback()
             raise SlotConflictError(-1, "该时段已约满，请换一个时段或位置") from exc
         return get_reservation(settings, int(row.id), user_id, is_admin=True)  # type: ignore[return-value]
@@ -583,7 +601,13 @@ def transition_reservation(
     from app.db.session import new_session
 
     with new_session(settings.mysql_url) as session:
-        r = session.get(LocationReservation, reservation_id)
+        # 行锁当前读：并发流转时后到事务等待并读到最新状态，避免重复 200
+        r = (
+            session.query(LocationReservation)
+            .filter(LocationReservation.id == reservation_id)
+            .with_for_update()
+            .one_or_none()
+        )
         if r is None or (not full_access and r.user_id != actor_id):
             return None
         if r.status not in ACTIVE_RESERVATION_STATUSES:

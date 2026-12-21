@@ -121,11 +121,21 @@ ENUM_MODIFIES: list[tuple[str, str, str, str, str]] = [
 INDEXES: list[tuple[str, str, str]] = [
     ("N-01 工单状态索引", "tickets", "idx_tickets_status_created"),
     ("N-25 反馈状态索引", "feedback", "idx_feedback_status"),
+    ("并发 工单幂等查询索引", "tickets", "idx_tickets_user_created"),
+    ("并发 报修日限查询索引", "repair_requests", "idx_repairs_user_created"),
+    ("并发 报修判重查询索引", "repair_requests", "idx_repairs_dup"),
+    ("并发 预约时段容量索引", "location_reservations", "idx_resv_slot_status"),
+    ("并发 预约用户配额索引", "location_reservations", "idx_resv_user_status_date"),
 ]
 
 INDEX_DDL: dict[str, str] = {
     "idx_tickets_status_created": "ALTER TABLE tickets ADD INDEX idx_tickets_status_created (status, created_at)",
     "idx_feedback_status": "ALTER TABLE feedback ADD INDEX idx_feedback_status (handle_status, created_at)",
+    "idx_tickets_user_created": "ALTER TABLE tickets ADD INDEX idx_tickets_user_created (user_id, created_at)",
+    "idx_repairs_user_created": "ALTER TABLE repair_requests ADD INDEX idx_repairs_user_created (user_id, created_at)",
+    "idx_repairs_dup": "ALTER TABLE repair_requests ADD INDEX idx_repairs_dup (user_id, building, room, category, created_at)",
+    "idx_resv_slot_status": "ALTER TABLE location_reservations ADD INDEX idx_resv_slot_status (location_id, res_date, slot, status)",
+    "idx_resv_user_status_date": "ALTER TABLE location_reservations ADD INDEX idx_resv_user_status_date (user_id, status, res_date)",
 }
 
 TABLES: list[tuple[str, str, Iterable[str]]] = [

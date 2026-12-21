@@ -182,10 +182,12 @@ def _create_in_db(
     settings: Settings, user_id: int, title: str, description: str, category: str
 ) -> TicketReceipt:
     from app.db.models import Ticket
-    from app.db.session import new_session
+    from app.db.session import lock_user_row, new_session
 
     window = _window(settings)
     with new_session(settings.mysql_url) as session:
+        # 用户行锁作为事务首条 SQL：同一用户并发创建被串行化，幂等判断读到最新已提交
+        lock_user_row(session, user_id)
         if window > 0:
             existing = (
                 session.query(Ticket)
@@ -408,7 +410,13 @@ def transition_ticket(
     from app.db.session import new_session
 
     with new_session(settings.mysql_url) as session:
-        r = session.get(Ticket, int(ticket_id))
+        # 行锁当前读：并发流转时后到事务等待并读到最新状态，避免重复受理/关闭
+        r = (
+            session.query(Ticket)
+            .filter(Ticket.id == int(ticket_id))
+            .with_for_update()
+            .one_or_none()
+        )
         if r is None:
             return None
         _check_transition(str(r.status), spec["from"], action)

@@ -209,11 +209,13 @@ def create_repair(
             return _decorate(dict(row))
 
     from app.db.models import RepairRequest
-    from app.db.session import new_session
+    from app.db.session import lock_user_row, new_session
 
     window_start = now - timedelta(days=1)
     dup_cutoff = now - timedelta(hours=dup_hours)
     with new_session(settings.mysql_url) as session:
+        # 用户行锁作为事务首条 SQL：同一用户并发报修串行化，日限流/判重不再被击穿
+        lock_user_row(session, user_id)
         query = session.query(RepairRequest).filter(
             RepairRequest.user_id == user_id,
             RepairRequest.created_at >= window_start,
@@ -469,7 +471,13 @@ def transition_repair(
     from app.db.session import new_session
 
     with new_session(settings.mysql_url) as session:
-        r = session.get(RepairRequest, repair_id)
+        # 行锁当前读：并发流转时后到事务等待并读到最新状态
+        r = (
+            session.query(RepairRequest)
+            .filter(RepairRequest.id == repair_id)
+            .with_for_update()
+            .one_or_none()
+        )
         if r is None:
             return None
         if not full_access and r.user_id != actor_id:

@@ -416,7 +416,13 @@ def review_item(
     from app.db.session import new_session
 
     with new_session(settings.mysql_url) as session:
-        r = session.get(LostFoundItem, item_id)
+        # 行锁当前读：并发审核时后到事务等待并读到最新状态，避免重复通过/驳回
+        r = (
+            session.query(LostFoundItem)
+            .filter(LostFoundItem.id == item_id)
+            .with_for_update()
+            .one_or_none()
+        )
         if r is None:
             return None
         if target not in LOSTFOUND_TRANSITIONS.get(r.status, set()):
@@ -457,7 +463,13 @@ def resolve_item(
     from app.db.session import new_session
 
     with new_session(settings.mysql_url) as session:
-        r = session.get(LostFoundItem, item_id)
+        # 行锁当前读：并发确认解决只允许一个成功
+        r = (
+            session.query(LostFoundItem)
+            .filter(LostFoundItem.id == item_id)
+            .with_for_update()
+            .one_or_none()
+        )
         if r is None or (not full_access and r.user_id != actor_id):
             return None
         if r.status != "published":

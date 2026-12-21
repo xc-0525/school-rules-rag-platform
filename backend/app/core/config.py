@@ -139,6 +139,14 @@ class Settings:
     neo4j_user: str = "neo4j"
     neo4j_password: str = ""
 
+    # ---- 数据库连接池 / 异步 IO 线程池（并发调优）----
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout: float = 10.0
+    db_pool_recycle: int = 1800
+    # 0=保持 Python 默认线程池；>0 时在应用生命周期内设置默认 IO 线程池大小
+    db_thread_workers: int = 64
+
     def __post_init__(self) -> None:
         # 危险配置组合：以为"开了鉴权 + 开了 dev"，实际会把匿名放进来
         if self.auth_required and self.dev_mode:
@@ -212,6 +220,11 @@ class Settings:
             neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
             neo4j_user=os.getenv("NEO4J_USER", "neo4j").strip(),
             neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),
+            db_pool_size=_env_int("DB_POOL_SIZE", 10),
+            db_max_overflow=_env_int("DB_MAX_OVERFLOW", 20),
+            db_pool_timeout=_env_float("DB_POOL_TIMEOUT", 10.0),
+            db_pool_recycle=_env_int("DB_POOL_RECYCLE", 1800),
+            db_thread_workers=_env_int("DB_THREAD_WORKERS", 64),
         )
 
     @property
