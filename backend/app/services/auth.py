@@ -104,10 +104,24 @@ class AuthUser:
     education_level: str = "unset"
     college: str | None = None
     grade: str | None = None
+    # 业务域（仅 staff 生效，逗号分隔）：repair/ticket/reservation/lostfound/notice/knowledge
+    staff_scope: str = ""
 
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+    @property
+    def is_staff(self) -> bool:
+        return self.role == "staff"
+
+    def has_scope(self, scope: str) -> bool:
+        """是否拥有某个业务域。admin 视为拥有全部业务域，student 恒为空。"""
+        if self.role == "admin":
+            return True
+        if self.role != "staff":
+            return False
+        return scope in {item.strip() for item in (self.staff_scope or "").split(",") if item.strip()}
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +172,7 @@ class AuthTokenStore:
             "edu": user.education_level or "unset",
             "col": user.college or "",
             "gr": user.grade or "",
+            "sc": user.staff_scope or "",
             "iat": issued_at,
             "exp": issued_at + self._ttl,
             "jti": secrets.token_hex(8),
@@ -205,6 +220,8 @@ class AuthTokenStore:
             education_level=str(payload.get("edu") or "unset"),
             college=str(payload.get("col") or "") or None,
             grade=str(payload.get("gr") or "") or None,
+            # 老 token 没有 sc 字段时为空，等价于改造前的 student/admin 行为
+            staff_scope=str(payload.get("sc") or ""),
         )
 
     def revoke(self, token: str | None) -> None:
@@ -304,6 +321,7 @@ def anonymous_user(settings: Settings) -> AuthUser:
                         education_level=str(getattr(row, "education_level", "unset") or "unset"),
                         college=getattr(row, "college", None),
                         grade=getattr(row, "grade", None),
+                        staff_scope=str(getattr(row, "staff_scope", "") or ""),
                     )
             except Exception:  # noqa: BLE001 —— 建号失败时降级为内存身份，不阻断问答
                 logger.exception("匿名账号初始化失败，降级为内存身份")
@@ -346,6 +364,7 @@ def authenticate(settings: Settings, username: str, password: str) -> AuthUser |
             education_level=str(getattr(user, "education_level", "unset") or "unset"),
             college=getattr(user, "college", None),
             grade=getattr(user, "grade", None),
+            staff_scope=str(getattr(user, "staff_scope", "") or ""),
         )
 
     demo = _demo_users().get(username)
@@ -436,6 +455,7 @@ def register_user(
                     education_level=str(getattr(user, "education_level", "unset") or "unset"),
                     college=getattr(user, "college", None),
                     grade=getattr(user, "grade", None),
+                    staff_scope=str(getattr(user, "staff_scope", "") or ""),
                 )
         except RegistrationError:
             raise

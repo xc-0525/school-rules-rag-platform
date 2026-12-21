@@ -105,10 +105,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         version=settings.version,
         lifespan=lifespan,
         # P1-3：生产档位（AUTH_REQUIRED=1）关闭交互式文档与 API 清单，
-        # 防止公网经 nginx（此前显式代理 /docs）枚举全部接口。本地 dev 保留。
-        docs_url=None if settings.auth_required else "/docs",
-        redoc_url=None if settings.auth_required else "/redoc",
-        openapi_url=None if settings.auth_required else "/openapi.json",
+        # 防止公网经 nginx（此前显式代理 /docs）枚举全部接口。本地 dev 保留；
+        # 本地单端口演示用 ENABLE_DOCS=1 在开启鉴权的同时把文档放出来。
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url="/redoc" if settings.docs_enabled else None,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
         description=(
             "**自研 Agent 图引擎**：10+ 节点，支持并行 / 选择 / 循环三种控制结构，"
             "每个节点执行通过 SSE `trace` 事件实时输出。\n\n"

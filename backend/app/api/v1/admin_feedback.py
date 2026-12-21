@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import Settings
+from app.core.permissions import ensure_admin
 from app.schemas.feedback import (
     FeedbackPage,
     FeedbackTransitionRequest,
@@ -22,9 +23,9 @@ def build_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/admin", tags=["反馈工作台"])
     current_user = build_current_user_dependency(settings)
 
-    def ensure_admin(user: AuthUser) -> None:
-        if not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可访问")
+    def ensure_feedback_admin(user: AuthUser) -> None:
+        # 反馈工作台保持“仅系统管理员”，本轮不开放给 knowledge 业务域
+        ensure_feedback_admin(user)
 
     def _raise(exc: fb_service.FeedbackRuleError) -> None:
         # 内存模式没有 feedback 表，属于依赖未就绪，用 503 区别于业务规则 400
@@ -40,7 +41,7 @@ def build_router(settings: Settings) -> APIRouter:
         offset: int = Query(default=0, ge=0),
         user: AuthUser = Depends(current_user),
     ) -> Any:
-        ensure_admin(user)
+        ensure_feedback_admin(user)
         try:
             items, total = await asyncio.to_thread(
                 fb_service.list_feedback,
@@ -64,7 +65,7 @@ def build_router(settings: Settings) -> APIRouter:
         payload: FeedbackTransitionRequest,
         user: AuthUser = Depends(current_user),
     ) -> Any:
-        ensure_admin(user)
+        ensure_feedback_admin(user)
         try:
             result = await asyncio.to_thread(
                 fb_service.transition_feedback,
@@ -90,7 +91,7 @@ def build_router(settings: Settings) -> APIRouter:
         offset: int = Query(default=0, ge=0),
         user: AuthUser = Depends(current_user),
     ) -> Any:
-        ensure_admin(user)
+        ensure_feedback_admin(user)
         try:
             items, total = await asyncio.to_thread(
                 fb_service.list_unmatched,
@@ -111,7 +112,7 @@ def build_router(settings: Settings) -> APIRouter:
         payload: UnmatchedMarkRequest,
         user: AuthUser = Depends(current_user),
     ) -> Any:
-        ensure_admin(user)
+        ensure_feedback_admin(user)
         try:
             return await asyncio.to_thread(
                 fb_service.mark_unmatched,

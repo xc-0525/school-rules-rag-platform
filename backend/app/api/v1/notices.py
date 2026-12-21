@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import Settings
+from app.core.permissions import ensure_scope
 from app.schemas.notice import NoticeCreate, NoticeItem, NoticeUpdate
 from app.services import notices as notice_service
 from app.services.auth import AuthUser, build_current_user_dependency
@@ -21,12 +22,9 @@ def build_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["校园公告"])
     current_user = build_current_user_dependency(settings)
 
-    def ensure_admin(user: AuthUser) -> None:
-        """发布/编辑/删除仅管理员；DEV_MODE 下放行（与文档模块同一口径）。"""
-        if settings.dev_mode:
-            return
-        if not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可管理校园公告")
+    def ensure_notice(user: AuthUser) -> None:
+        """发布/编辑/删除需要 notice 业务域（admin 恒通过）；DEV_MODE 下放行。"""
+        ensure_scope(user, "notice", settings, dev_bypass=True)
 
     @router.get("/notices", response_model=list[NoticeItem], summary="公告列表")
     async def list_notices_api(
@@ -42,8 +40,8 @@ def build_router(settings: Settings) -> APIRouter:
                 category=category,
                 keyword=keyword,
                 include_expired=include_expired,
-                # 管理员能看到草稿，学生只能看到已发布
-                include_draft=user.is_admin,
+                # 公告管理员能看到草稿，普通用户只能看到已发布
+                include_draft=user.has_scope("notice"),
                 limit=limit,
             )
         )
@@ -68,7 +66,7 @@ def build_router(settings: Settings) -> APIRouter:
         notice = await asyncio.to_thread(notice_service.get_notice, settings, notice_id)
         if notice is None:
             raise HTTPException(status_code=404, detail="公告不存在")
-        if notice.get("status") != "published" and not user.is_admin:
+        if notice.get("status") != "published" and not user.has_scope("notice"):
             raise HTTPException(status_code=404, detail="公告不存在")
         return notice
 
@@ -76,7 +74,7 @@ def build_router(settings: Settings) -> APIRouter:
         "/notices", response_model=NoticeItem, status_code=201, summary="发布公告（管理员）"
     )
     async def create_notice_api(payload: NoticeCreate, user: AuthUser = Depends(current_user)):
-        ensure_admin(user)
+        ensure_notice(user)
         try:
             return await asyncio.to_thread(
                 notice_service.create_notice, settings, user.id, payload.model_dump()
@@ -88,7 +86,7 @@ def build_router(settings: Settings) -> APIRouter:
     async def update_notice_api(
         notice_id: int, payload: NoticeUpdate, user: AuthUser = Depends(current_user)
     ):
-        ensure_admin(user)
+        ensure_notice(user)
         # exclude_unset：只更新前端显式给出的字段，避免把未传的字段清空
         updates: dict[str, Any] = payload.model_dump(exclude_unset=True)
         if not updates:
@@ -102,7 +100,7 @@ def build_router(settings: Settings) -> APIRouter:
 
     @router.delete("/notices/{notice_id}", status_code=204, summary="删除公告（管理员）")
     async def delete_notice_api(notice_id: int, user: AuthUser = Depends(current_user)):
-        ensure_admin(user)
+        ensure_notice(user)
         ok = await asyncio.to_thread(notice_service.delete_notice, settings, notice_id)
         if not ok:
             raise HTTPException(status_code=404, detail="公告不存在")

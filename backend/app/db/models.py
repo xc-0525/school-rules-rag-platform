@@ -33,7 +33,12 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True)
     password: Mapped[str] = mapped_column(String(200))
     nickname: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    role: Mapped[str] = mapped_column(Enum("student", "admin", name="user_role"), default="student")
+    role: Mapped[str] = mapped_column(
+        Enum("student", "staff", "admin", name="user_role"), default="student"
+    )
+    # 业务域（仅 staff 生效）：repair/ticket/reservation/lostfound/notice/knowledge
+    # 逗号分隔，admin 视为拥有全部业务域，student 恒为空
+    staff_scope: Mapped[str] = mapped_column(String(128), default="")
     status: Mapped[int] = mapped_column(Integer, default=1)
     # N-20 身份画像：本科/专科口径不同，检索时按学历过滤（迁移见 009_user_education.sql）
     education_level: Mapped[str] = mapped_column(String(16), default="unset")

@@ -12,6 +12,8 @@ class UserItem(BaseModel):
     username: str
     nickname: str = ""
     role: str = "student"
+    # 业务域（仅 staff 生效）：repair,ticket,reservation,lostfound,notice,knowledge
+    staff_scope: str = ""
     status: int = 1
     # N-20 身份画像（管理员可补录）
     education_level: str = "unset"
@@ -39,6 +41,8 @@ class UserUpdateRequest(BaseModel):
 
     nickname: str | None = None
     role: str | None = None
+    # 仅 staff 可分配；传空串且角色为 staff 时后端拒绝（至少一个业务域）
+    staff_scope: str | None = None
     status: int | None = None
     # N-20：管理员补录身份
     education_level: str | None = None

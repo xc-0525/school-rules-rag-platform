@@ -73,6 +73,7 @@ def build_router(settings: Settings) -> APIRouter:
                 settings,
                 user_id=user.id,
                 is_admin=user.is_admin,
+                can_manage=user.has_scope("ticket"),
                 status=status,
                 keyword=keyword,
                 limit=limit,
@@ -85,7 +86,12 @@ def build_router(settings: Settings) -> APIRouter:
     @router.get("/tickets/{ticket_id}", response_model=TicketItem, summary="工单详情")
     async def get_ticket_api(ticket_id: int, user: AuthUser = Depends(current_user)) -> Any:
         item = await asyncio.to_thread(
-            ticket_service.get_ticket, settings, ticket_id, user.id, user.is_admin
+            ticket_service.get_ticket,
+            settings,
+            ticket_id,
+            user.id,
+            user.is_admin,
+            user.has_scope("ticket"),
         )
         if item is None:
             raise HTTPException(status_code=404, detail="工单不存在")
@@ -108,6 +114,7 @@ def build_router(settings: Settings) -> APIRouter:
                 ticket_id,
                 user.id,
                 is_admin=user.is_admin,
+                can_manage=user.has_scope("ticket"),
                 action=payload.action,
                 remark=payload.remark,
             )

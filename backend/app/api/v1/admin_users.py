@@ -14,6 +14,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import Settings
+from app.core.permissions import ensure_admin
 from app.schemas.user import ResetPasswordRequest, UserPage, UserUpdateRequest
 from app.services import users as user_service
 from app.services.auth import AuthUser, build_current_user_dependency
@@ -25,11 +26,9 @@ def build_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/admin", tags=["用户管理"])
     current_user = build_current_user_dependency(settings)
 
-    def ensure_admin(user: AuthUser) -> None:
-        if settings.dev_mode:
-            return
-        if not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可管理用户账号")
+    def _ensure_admin(user: AuthUser) -> None:
+        # DEV_MODE 放行沿用改造前口径，便于本地联调
+        ensure_admin(user, settings, dev_bypass=True)
 
     def _translate(exc: user_service.UserAdminError) -> HTTPException:
         return HTTPException(status_code=exc.status_code, detail=exc.message)
@@ -43,7 +42,7 @@ def build_router(settings: Settings) -> APIRouter:
         offset: int = Query(default=0, ge=0),
         user: AuthUser = Depends(current_user),
     ):
-        ensure_admin(user)
+        _ensure_admin(user)
         try:
             return await asyncio.to_thread(
                 lambda: user_service.list_users(
@@ -64,7 +63,7 @@ def build_router(settings: Settings) -> APIRouter:
         payload: UserUpdateRequest,
         user: AuthUser = Depends(current_user),
     ):
-        ensure_admin(user)
+        _ensure_admin(user)
         try:
             result = await asyncio.to_thread(
                 lambda: user_service.update_user(
@@ -73,6 +72,7 @@ def build_router(settings: Settings) -> APIRouter:
                     user_id=user_id,
                     nickname=payload.nickname,
                     role=payload.role,
+                    staff_scope=payload.staff_scope,
                     status=payload.status,
                     education_level=payload.education_level,
                     college=payload.college,
@@ -82,11 +82,12 @@ def build_router(settings: Settings) -> APIRouter:
         except user_service.UserAdminError as exc:
             raise _translate(exc) from exc
         logger.info(
-            "管理员改用户 actor=%s target=%s nickname=%s role=%s status=%s edu=%s",
+            "管理员改用户 actor=%s target=%s nickname=%s role=%s scope=%s status=%s edu=%s",
             user.id,
             user_id,
             payload.nickname,
             payload.role,
+            payload.staff_scope,
             payload.status,
             payload.education_level,
         )
@@ -98,7 +99,7 @@ def build_router(settings: Settings) -> APIRouter:
         payload: ResetPasswordRequest,
         user: AuthUser = Depends(current_user),
     ):
-        ensure_admin(user)
+        _ensure_admin(user)
         try:
             result = await asyncio.to_thread(
                 lambda: user_service.reset_password(

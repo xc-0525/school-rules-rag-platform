@@ -39,6 +39,7 @@ def build_router(settings: Settings) -> APIRouter:
             settings,
             user_id=user.id,
             is_admin=user.is_admin,
+            can_manage=user.has_scope("repair"),
             status=status,
             limit=limit,
             offset=offset,
@@ -65,7 +66,12 @@ def build_router(settings: Settings) -> APIRouter:
     @router.get("/repairs/{repair_id}", response_model=RepairItem, summary="报修详情")
     async def get_repair_api(repair_id: int, user: AuthUser = Depends(current_user)):
         item = await asyncio.to_thread(
-            repair_service.get_repair, settings, repair_id, user.id, user.is_admin
+            repair_service.get_repair,
+            settings,
+            repair_id,
+            user.id,
+            user.is_admin,
+            user.has_scope("repair"),
         )
         if item is None:
             raise HTTPException(status_code=404, detail="报修单不存在")
@@ -86,6 +92,7 @@ def build_router(settings: Settings) -> APIRouter:
                 repair_id,
                 user.id,
                 is_admin=user.is_admin,
+                can_manage=user.has_scope("repair"),
                 action=payload.action,
                 remark=payload.remark,
             )

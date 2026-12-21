@@ -40,6 +40,7 @@ def build_router(settings: Settings, limiter: Any | None = None) -> APIRouter:
             username=user.username,
             nickname=user.nickname,
             role=user.role,
+            staff_scope=user.staff_scope or "",
             education_level=user.education_level or "unset",
             education_label=profile_service.education_label(user.education_level),
             college=user.college,
@@ -153,6 +154,8 @@ def build_router(settings: Settings, limiter: Any | None = None) -> APIRouter:
             username=user.username,
             nickname=user.nickname,
             role=user.role,
+            # 重签 token 必须带上原业务域，否则补一次学历画像就把 staff 权限清空
+            staff_scope=user.staff_scope,
             education_level=profile["education_level"],
             college=profile["college"],
             grade=profile["grade"],

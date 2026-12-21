@@ -32,6 +32,8 @@ class UserInfo(BaseModel):
     username: str
     nickname: str | None = None
     role: str = "student"
+    # 业务域（仅 staff 生效）：repair,ticket,reservation,lostfound,notice,knowledge
+    staff_scope: str = ""
     # N-20 身份画像
     education_level: str = "unset"
     education_label: str = "未设置"

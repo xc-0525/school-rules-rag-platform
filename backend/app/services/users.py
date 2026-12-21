@@ -15,10 +15,28 @@ from datetime import datetime
 from typing import Any
 
 from app.core.config import Settings
+from app.core.permissions import SCOPE_LABELS as STAFF_SCOPE_LABELS
+from app.core.permissions import STAFF_SCOPES
 
-USER_ROLES: tuple[str, ...] = ("student", "admin")
+USER_ROLES: tuple[str, ...] = ("student", "staff", "admin")
 MIN_PASSWORD_LENGTH = 6
 MAX_PASSWORD_LENGTH = 128
+
+
+def normalize_staff_scope(value: str) -> str:
+    """把逗号分隔的业务域规范化：去空格、去重、按白名单顺序输出。
+
+    非法值直接抛 UserAdminError(400)，避免"存进去但不生效"的静默失败。
+    """
+    items = [item.strip() for item in (value or "").split(",") if item.strip()]
+    invalid = [item for item in items if item not in STAFF_SCOPES]
+    if invalid:
+        raise UserAdminError(
+            400,
+            f"业务域只能是 {' / '.join(STAFF_SCOPES)}，非法值：{', '.join(invalid)}",
+        )
+    ordered = [scope for scope in STAFF_SCOPES if scope in set(items)]
+    return ",".join(ordered)
 
 
 class UserAdminError(ValueError):
@@ -52,6 +70,7 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
         "username": str(row.username),
         "nickname": row.nickname or "",
         "role": str(row.role or "student"),
+        "staff_scope": str(getattr(row, "staff_scope", "") or ""),
         "status": int(row.status or 0),
         "education_level": str(getattr(row, "education_level", "unset") or "unset"),
         "college": getattr(row, "college", None),
@@ -136,8 +155,9 @@ def update_user(
     education_level: str | None = None,
     college: str | None = None,
     grade: str | None = None,
+    staff_scope: str | None = None,
 ) -> dict[str, Any]:
-    """修改昵称 / 角色 / 状态 / 身份画像。用户名与密码不在此接口（密码走 reset_password）。"""
+    """修改昵称 / 角色 / 状态 / 业务域 / 身份画像。用户名与密码不在此接口。"""
     _require_mysql(settings)
 
     from sqlalchemy import select
@@ -149,6 +169,7 @@ def update_user(
     role = role.strip() if isinstance(role, str) and role.strip() else None
     if role is not None and role not in USER_ROLES:
         raise UserAdminError(400, f"角色只能是 {' / '.join(USER_ROLES)}")
+    scope = normalize_staff_scope(staff_scope) if staff_scope is not None else None
     if status is not None and int(status) not in (0, 1):
         raise UserAdminError(400, "状态只能是启用(1)或禁用(0)")
     if nickname is not None:
@@ -170,11 +191,24 @@ def update_user(
         if target is None:
             raise UserAdminError(404, "用户不存在")
 
-        changing_privilege = (role is not None and role != str(target.role or "")) or (
-            status is not None and int(status) != int(target.status or 0)
+        final_role = role if role is not None else str(target.role or "student")
+        current_scope = str(getattr(target, "staff_scope", "") or "")
+        final_scope = scope if scope is not None else current_scope
+        if scope is not None and final_role != "staff":
+            raise UserAdminError(400, "只有业务处理人（staff）可分配业务域")
+        if final_role == "staff" and not final_scope:
+            raise UserAdminError(400, "业务处理人必须至少分配一个业务域")
+        if final_role == "student":
+            final_scope = ""
+
+        changing_privilege = (
+            (role is not None and role != str(target.role or ""))
+            or (status is not None and int(status) != int(target.status or 0))
+            # 业务域变化也是降权/提权：必须走同一套 token 吊销，否则旧 token 仍带旧业务域
+            or (final_scope != current_scope)
         )
         if int(user_id) == int(actor_id) and changing_privilege:
-            raise UserAdminError(400, "不能修改自己的角色或状态，请让其他管理员操作")
+            raise UserAdminError(400, "不能修改自己的角色、业务域或状态，请让其他管理员操作")
 
         demoting = role is not None and role != "admin" and str(target.role or "") == "admin"
         disabling = status == 0 and str(target.role or "") == "admin" and int(target.status or 0) == 1
@@ -184,7 +218,10 @@ def update_user(
         if nickname is not None:
             target.nickname = nickname or target.username
         if role is not None:
-            target.role = role
+            target.role = final_role
+            target.staff_scope = final_scope
+        elif scope is not None:
+            target.staff_scope = final_scope
         if status is not None:
             target.status = int(status)
         if education_level is not None:
