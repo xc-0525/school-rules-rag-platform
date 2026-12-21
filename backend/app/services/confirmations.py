@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 import time
@@ -26,6 +27,21 @@ from typing import Any
 
 DEFAULT_TTL_SECONDS = 300
 DEFAULT_MAX_RECORDS = 2000
+
+# 确认响应中需要脱敏的参数键（密码/令牌等绝不回传给调用方）
+_SENSITIVE_KEY_RE = re.compile(r"(password|passwd|token|secret|credential)", re.IGNORECASE)
+
+
+def _mask_params(params: dict[str, Any]) -> dict[str, Any]:
+    masked: dict[str, Any] = {}
+    for key, value in params.items():
+        if _SENSITIVE_KEY_RE.search(str(key)):
+            masked[key] = "***"
+        elif isinstance(value, dict):
+            masked[key] = _mask_params(value)
+        else:
+            masked[key] = value
+    return masked
 
 
 class ConfirmationError(ValueError):
@@ -65,7 +81,7 @@ class ConfirmationRecord:
             "action": self.action,
             "title": self.title,
             "summary": self.summary,
-            "params": dict(self.params),
+            "params": _mask_params(self.params),
             "status": self.status,
             "requires_confirmation": True,
             "created_at": _fmt(self.created_at),
@@ -114,7 +130,12 @@ class ConfirmationStore:
             record.completed_at = now_ts
 
     def _purge_locked(self, now_ts: float) -> None:
-        # 终态记录保留一段时间便于客户端查询结果，过期后清理避免内存无限增长
+        # 1) 过期但仍处于 pending 的记录先转 expired：否则既不回收也无法在容量淘汰时清理
+        for record in self._records.values():
+            if record.status == "pending" and record.expires_at <= now_ts:
+                record.status = "expired"
+                record.completed_at = now_ts
+        # 2) 终态记录保留一段时间便于客户端查询结果，过期后清理避免内存无限增长
         retention = max(self._ttl * 4, 3600)
         stale = [
             rid

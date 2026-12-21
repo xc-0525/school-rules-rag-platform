@@ -488,6 +488,8 @@ export interface OnlineUserPage {
   unique_users: number
   active_within_minutes: number
   generated_at: string | null
+  /** true = 数据库暂不可用，当前为令牌快照降级数据 */
+  degraded?: boolean
 }
 
 export interface KickOnlineResponse {

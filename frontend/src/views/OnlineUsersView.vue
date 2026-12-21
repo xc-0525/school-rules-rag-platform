@@ -28,6 +28,14 @@
     </div>
 
     <el-alert
+      v-if="degraded"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+      title="数据库暂不可用：当前展示的是登录令牌快照，账号角色/状态可能不是最新，请稍后刷新重试。"
+    />
+    <el-alert
       type="info"
       :closable="false"
       show-icon
@@ -124,6 +132,7 @@ const total = ref(0)
 const uniqueUsers = ref(0)
 const activeWithinMinutes = ref(30)
 const generatedAt = ref<string | null>(null)
+const degraded = ref(false)
 const loading = ref(false)
 const windowMinutes = ref(30)
 const autoRefresh = ref(false)
@@ -183,6 +192,7 @@ async function load() {
     uniqueUsers.value = data.unique_users
     activeWithinMinutes.value = data.active_within_minutes
     generatedAt.value = data.generated_at
+    degraded.value = Boolean(data.degraded)
   } catch (error: any) {
     if (seq !== requestSeq) return
     ElMessage.error(`加载在线用户失败：${error?.message || error}`)

@@ -183,6 +183,16 @@ class OnlineUsersServiceTests(unittest.TestCase):
     def test_kick_unknown_session_returns_none(self) -> None:
         self.assertIsNone(online_service.kick_online_session(self.settings, "not-exist"))
 
+    def test_db_failure_marks_degraded_and_falls_back_to_snapshot(self) -> None:
+        self._issue(1, "alice")
+        bad_settings = make_settings(
+            mysql_url="mysql+pymysql://root:@127.0.0.1:1/nope?connect_timeout=1"
+        )
+        result = online_service.list_online_users(bad_settings)
+        self.assertTrue(result["degraded"], "DB 回查失败必须显式标注降级")
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["username"], "alice")
+
     def test_concurrent_queries_are_consistent(self) -> None:
         """并发查询：8 个线程同时读取同一在线快照，结果一致且无异常。"""
         for uid in range(1, 21):
@@ -249,6 +259,7 @@ class OnlineUsersMySqlEnrichmentTests(unittest.TestCase):
         auth_tokens.issue(AuthUser(id=987654321, username="ghost", nickname="幽灵", role="staff"))
 
         result = online_service.list_online_users(self.settings)
+        self.assertFalse(result["degraded"])
         usernames = {item["username"] for item in result["items"]}
         self.assertEqual(usernames, {"admin", "student"})
         self.assertEqual(result["unique_users"], 2)
@@ -296,6 +307,7 @@ class OnlineUsersApiTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.text)
         body = resp.json()
         self.assertEqual(body["active_within_minutes"], 15)
+        self.assertFalse(body["degraded"])
         self.assertEqual(body["total"], 3)
         self.assertEqual(body["unique_users"], 3)
         usernames = {item["username"] for item in body["items"]}

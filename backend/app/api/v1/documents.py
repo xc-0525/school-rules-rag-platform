@@ -124,12 +124,14 @@ def _get_document_sync(
         }
 
 
-def _unlink_upload(file_path: str) -> None:
+def _unlink_upload(file_path: str | None) -> None:
+    if not file_path:
+        return
     try:
         path = Path(file_path)
         if path.is_file() and UPLOAD_DIR in path.parents:
             path.unlink(missing_ok=True)
-    except OSError:
+    except (OSError, TypeError, ValueError):
         pass
 
 

@@ -173,6 +173,17 @@ class ParameterValidationTests(unittest.TestCase):
             ACTIONS["notices.update"].parameters, {"notice_id": 1, "title": "新标题"}
         )
         self.assertNotIn("is_pinned", good, "未传的可选字段不能被默认值覆盖")
+        cleared = validate_action_params(
+            ACTIONS["notices.update"].parameters, {"notice_id": 1, "expires_at": None}
+        )
+        self.assertIn("expires_at", cleared)
+        self.assertIsNone(cleared["expires_at"], "nullable 字段应保留显式 null")
+
+    def test_unlink_upload_handles_missing_path(self) -> None:
+        from app.api.v1.documents import _unlink_upload
+
+        _unlink_upload(None)
+        _unlink_upload("")
 
 
 class AgentApiBase(unittest.TestCase):
@@ -240,6 +251,85 @@ class AgentConfirmationApiTests(AgentApiBase):
         )
         self.assertEqual(self.confirm(self.student, "not-exist").status_code, 404)
         self.assertEqual(self.cancel(self.student, "not-exist").status_code, 404)
+
+    def test_sync_handler_executes_off_event_loop(self) -> None:
+        """确认阶段的同步 handler 必须在线程池执行，不能阻塞事件循环。"""
+        from app.services.agent_actions import register_action
+
+        confirmation_store.clear()
+        seen: dict[str, int] = {}
+
+        def slow_handler(ctx, params):  # noqa: ARG001
+            seen["handler_thread"] = threading.get_ident()
+            time.sleep(0.05)
+            return {"ok": True}
+
+        action_name = "test.sync_probe"
+        ACTIONS.pop(action_name, None)
+        register_action(
+            name=action_name,
+            title="同步探针",
+            description="验证同步 handler 不阻塞事件循环",
+            module="test",
+            parameters={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=slow_handler,
+        )
+        try:
+            async def scenario():
+                loop_thread = threading.get_ident()
+                user = AuthUser(id=2, username="student", nickname="student", role="student")
+                pending = agent_actions.invoke_action(
+                    self.settings, self.services, user, action_name, {}
+                )
+                done = await agent_actions.confirm_action(
+                    self.settings, self.services, user, pending["confirmation_id"]
+                )
+                return loop_thread, done
+
+            loop_thread, done = asyncio.run(scenario())
+        finally:
+            ACTIONS.pop(action_name, None)
+        self.assertEqual(done["status"], "executed")
+        self.assertNotEqual(
+            seen["handler_thread"],
+            loop_thread,
+            "同步 handler 应在线程池执行，而非事件循环线程",
+        )
+
+    def test_cancelled_handler_marks_confirmation_failed(self) -> None:
+        """执行中被取消（CancelledError 属于 BaseException）也要回收 executing 状态。"""
+        from app.services.agent_actions import register_action
+
+        confirmation_store.clear()
+
+        async def cancel_handler(ctx, params):  # noqa: ARG001
+            raise asyncio.CancelledError()
+
+        action_name = "test.cancel_probe"
+        ACTIONS.pop(action_name, None)
+        register_action(
+            name=action_name,
+            title="取消探针",
+            description="验证取消时确认状态回收",
+            module="test",
+            parameters={"type": "object", "properties": {}, "additionalProperties": False},
+            handler=cancel_handler,
+        )
+        try:
+            user = AuthUser(id=2, username="student", nickname="student", role="student")
+            pending = agent_actions.invoke_action(
+                self.settings, self.services, user, action_name, {}
+            )
+            cid = pending["confirmation_id"]
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(
+                    agent_actions.confirm_action(self.settings, self.services, user, cid)
+                )
+            record = confirmation_store.get(cid)
+            self.assertEqual(record.status, "failed")
+            self.assertIn("执行被中断", record.error or "")
+        finally:
+            ACTIONS.pop(action_name, None)
 
     def test_list_actions_and_validation_before_creating_confirmation(self) -> None:
         listed = self.client.get("/api/v1/agent/actions", headers=self.student)
@@ -454,10 +544,147 @@ class AgentConfirmationApiTests(AgentApiBase):
             },
         )
         self.assertEqual(pending.status_code, 200, pending.text)
-        summary = pending.json()["summary"]
-        self.assertNotIn("Super-Secret-Pass-2026!", summary)
-        self.assertIn("new_staff", summary)
-        self.cancel(self.admin, pending.json()["confirmation_id"])
+        body = pending.json()
+        self.assertNotIn("Super-Secret-Pass-2026!", pending.text, "响应任何位置都不应含明文密码")
+        self.assertEqual(body["params"]["password"], "***")
+        self.assertIn("new_staff", body["summary"])
+        cid = body["confirmation_id"]
+        fetched = self.client.get(f"/api/v1/agent/confirmations/{cid}", headers=self.admin)
+        self.assertNotIn("Super-Secret-Pass-2026!", fetched.text)
+        self.cancel(self.admin, cid)
+
+    def test_notices_date_validation_and_nullable_clear(self) -> None:
+        # 格式非法：invoke 阶段即被 schema pattern 拦截
+        bad_format = self.invoke(
+            self.admin,
+            "notices.create",
+            {"title": "非法日期", "content": "正文", "expires_at": "not-a-date"},
+        )
+        self.assertEqual(bad_format.status_code, 400, bad_format.text)
+
+        # 日历非法（2026-13-99）：confirm 阶段显式校验拒绝，且不落库
+        bad_calendar = self.invoke(
+            self.admin,
+            "notices.create",
+            {"title": "非法日期2", "content": "正文", "expires_at": "2026-13-99"},
+        )
+        self.assertEqual(bad_calendar.status_code, 200, bad_calendar.text)
+        cid = bad_calendar.json()["confirmation_id"]
+        denied = self.confirm(self.admin, cid)
+        self.assertEqual(denied.status_code, 400, denied.text)
+        record = self.client.get(f"/api/v1/agent/confirmations/{cid}", headers=self.admin).json()
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("时间格式", record["error"] or "")
+        notices = self.client.get("/api/v1/notices", headers=self.admin).json()
+        self.assertFalse(any(item["title"] == "非法日期2" for item in notices))
+
+        # 正常创建后：非法更新 400 且原有效期保持不变
+        created = self.run_ok(
+            self.admin,
+            "notices.create",
+            {"title": "有效期公告", "content": "正文", "expires_at": "2026-12-31 23:59:59"},
+        )
+        notice_id = created["result"]["id"]
+        self.assertEqual(created["result"]["expires_at"], "2026-12-31 23:59:59")
+
+        bad_update = self.invoke(
+            self.admin, "notices.update", {"notice_id": notice_id, "expires_at": "not-a-date"}
+        )
+        self.assertEqual(bad_update.status_code, 400, bad_update.text)
+        bad_cal_update = self.invoke(
+            self.admin, "notices.update", {"notice_id": notice_id, "expires_at": "2026-13-99"}
+        )
+        self.assertEqual(bad_cal_update.status_code, 200)
+        self.assertEqual(
+            self.confirm(self.admin, bad_cal_update.json()["confirmation_id"]).status_code, 400
+        )
+        kept = self.run_ok(self.admin, "notices.get", {"notice_id": notice_id})
+        self.assertEqual(kept["result"]["expires_at"], "2026-12-31 23:59:59")
+
+        # 显式 null 允许清空有效期（与 REST 语义对齐）
+        cleared = self.run_ok(
+            self.admin, "notices.update", {"notice_id": notice_id, "expires_at": None}
+        )
+        self.assertIsNone(cleared["result"]["expires_at"])
+
+    def test_dict_error_detail_is_normalized(self) -> None:
+        reservation_service.create_reservation(
+            self.settings, 10, location_id=2, res_date=TOMORROW, slot="morning"
+        )
+        pending = self.invoke(
+            self.student,
+            "reservations.create",
+            {"location_id": 2, "res_date": TOMORROW, "slot": "morning"},
+        ).json()
+        conflict = self.confirm(self.student, pending["confirmation_id"])
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        record = self.client.get(
+            f"/api/v1/agent/confirmations/{pending['confirmation_id']}", headers=self.student
+        ).json()
+        self.assertEqual(record["status"], "failed")
+        self.assertNotIn("{'", record["error"] or "")
+        self.assertIn("已约满", record["error"] or "")
+
+    def test_chat_ask_uses_rate_limiter_and_releases(self) -> None:
+        class FakeLimiter:
+            def __init__(self, allow_daily: bool = True, allow_acquire: bool = True) -> None:
+                self.allow_daily = allow_daily
+                self.allow_acquire = allow_acquire
+                self.daily_calls = 0
+                self.acquire_calls = 0
+                self.release_calls = 0
+
+            def hit_daily(self, key: str):
+                self.daily_calls += 1
+                return self.allow_daily, 0
+
+            def acquire(self, key: str) -> bool:
+                self.acquire_calls += 1
+                return self.allow_acquire
+
+            def release(self, key: str) -> None:
+                self.release_calls += 1
+
+        student_user = AuthUser(id=2, username="student", nickname="student", role="student")
+        settings = self.settings
+
+        def new_pending() -> str:
+            resp = self.invoke(self.student, "chat.ask", {"query": "宿舍晚上几点熄灯？"})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            return resp.json()["confirmation_id"]
+
+        # 每日配额用尽 → 429，且未占用并发名额
+        denied_daily = FakeLimiter(allow_daily=False)
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(
+                agent_actions.confirm_action(
+                    settings, self.services, student_user, new_pending(), limiter=denied_daily
+                )
+            )
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertEqual(denied_daily.acquire_calls, 0)
+        self.assertEqual(denied_daily.release_calls, 0)
+
+        # 并发名额已被占用 → 429
+        denied_acquire = FakeLimiter(allow_acquire=False)
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(
+                agent_actions.confirm_action(
+                    settings, self.services, student_user, new_pending(), limiter=denied_acquire
+                )
+            )
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertEqual(denied_acquire.release_calls, 0)
+
+        # 正常执行：获取并释放并发名额
+        limiter = FakeLimiter()
+        done = asyncio.run(
+            agent_actions.confirm_action(
+                settings, self.services, student_user, new_pending(), limiter=limiter
+            )
+        )
+        self.assertEqual(done["status"], "executed")
+        self.assertEqual((limiter.daily_calls, limiter.acquire_calls, limiter.release_calls), (1, 1, 1))
 
 
 class AgentBusinessFlowTests(AgentApiBase):

@@ -85,6 +85,8 @@ function displayValue(key: string, value: any): string {
 
 function onVisibleChange(value: boolean) {
   if (!value && !props.loading) {
+    // 关闭按钮/ESC：同时同步 v-model 与通知父组件取消，避免复用方只绑 v-model 时关不掉
+    emit('update:modelValue', false)
     emit('cancel')
     return
   }
