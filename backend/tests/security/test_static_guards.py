@@ -227,6 +227,8 @@ class PublicSurfaceTests(unittest.TestCase):
             graph_mode="mock",
             auth_required=auth_required,
             dev_mode=not auth_required,
+            # 与 Settings.from_env 一致：ENABLE_DOCS 默认跟随 not AUTH_REQUIRED
+            docs_enabled=not auth_required,
         )
         services = build_services(settings)
         services.llm = FakeLLM()
