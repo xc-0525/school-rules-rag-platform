@@ -9,10 +9,10 @@
 
     <el-tabs v-model="tab" @tab-change="onTabChange">
       <!-- ================= 寝室报修 ================= -->
-      <el-tab-pane label="寝室报修" name="repairs">
+      <el-tab-pane v-if="!auth.isStaff || canRepair" label="寝室报修" name="repairs">
         <div class="service-toolbar">
           <el-button type="primary" @click="repairDialog = true">提交报修申请</el-button>
-          <el-checkbox v-if="auth.isAdmin" v-model="repairAll" @change="loadRepairs">
+          <el-checkbox v-if="canRepair" v-model="repairAll" @change="loadRepairs">
             查看全部学生报修
           </el-checkbox>
           <!-- M-11：关键词与楼栋走服务端筛选，历史单多时也能找到 -->
@@ -43,12 +43,12 @@
           <div class="notice-foot">
             <span>联系人：{{ item.contact }}</span>
             <span v-if="item.handler_remark">· 处理意见：{{ item.handler_remark }}</span>
-            <span v-if="auth.isAdmin && (item.status === 'pending' || item.status === 'processing')" class="notice-admin">
+            <span v-if="canRepair && (item.status === 'pending' || item.status === 'processing')" class="notice-admin">
               <el-button v-if="item.status === 'pending'" link type="primary" size="small" @click="actRepair(item, 'process')">受理</el-button>
               <el-button v-else link type="success" size="small" @click="actRepair(item, 'complete')">完成</el-button>
               <el-button link type="danger" size="small" @click="actRepair(item, 'close')">关闭</el-button>
             </span>
-            <span v-if="!auth.isAdmin && item.user_id === auth.user?.id && item.status === 'pending'" class="notice-admin">
+            <span v-if="item.user_id === auth.user?.id && item.status === 'pending'" class="notice-admin">
               <el-button link type="info" size="small" @click="actRepair(item, 'cancel')">取消申请</el-button>
             </span>
           </div>
@@ -56,12 +56,12 @@
       </el-tab-pane>
 
       <!-- ================= 图书馆预约 ================= -->
-      <el-tab-pane label="图书馆预约" name="reservations">
+      <el-tab-pane v-if="!auth.isStaff || canReserve" label="图书馆预约" name="reservations">
         <div class="reserve-layout">
           <div class="reserve-left">
             <div class="muted" style="margin-bottom: 8px">
-              <template v-if="auth.isAdmin">
-                管理员账号不参与座位预约；下方可查看全部预约并代学生取消
+              <template v-if="canReserve">
+                业务处理人可查看全部预约并代学生取消；管理员账号不参与座位预约
               </template>
               <template v-else>
                 可预约 {{ tomorrow }} 起未来 7 天的时段；每个时段剩余名额实时显示，约满后不可再约
@@ -113,7 +113,7 @@
         </div>
 
         <div class="panel-subtitle">
-          {{ auth.isAdmin ? '全部预约（管理员）' : '我的预约' }}
+          {{ canReserve ? '全部预约' : '我的预约' }}
           <span v-if="expiredCount" class="history-toggle">
             <el-switch v-model="showExpired" size="small" />
             <span>{{ showExpired ? '收起已过期' : `显示已过期（${expiredCount}）` }}</span>
@@ -144,7 +144,7 @@
           <span class="muted" style="font-size: 12px">按预约日期筛选，留空为全部</span>
         </div>
 
-        <div v-if="auth.isAdmin" class="reserve-filter">
+        <div v-if="canReserve" class="reserve-filter">
           <el-select
             v-model="resFilterUser"
             clearable
@@ -173,7 +173,7 @@
           <span class="muted" style="font-size: 12px">共 {{ visibleReservations.length }} 条</span>
         </div>
         <el-table :data="visibleReservations" size="small" stripe>
-          <el-table-column v-if="auth.isAdmin" prop="username" label="预约人" width="110">
+          <el-table-column v-if="canReserve" prop="username" label="预约人" width="110">
             <template #default="{ row }">{{ row.username || `#${row.user_id}` }}</template>
           </el-table-column>
           <el-table-column prop="location_name" label="位置" min-width="150" />
@@ -203,7 +203,7 @@
                 size="small"
                 @click="cancelReservation(row)"
               >
-                {{ auth.isAdmin ? '代取消' : '取消' }}
+                {{ canReserve ? '代取消' : '取消' }}
               </el-button>
             </template>
           </el-table-column>
@@ -212,12 +212,12 @@
       </el-tab-pane>
 
       <!-- ================= 失物招领 ================= -->
-      <el-tab-pane :label="lfTabLabel" name="lostfound">
+      <el-tab-pane v-if="!auth.isStaff || canLostFound" :label="lfTabLabel" name="lostfound">
         <div class="service-toolbar">
           <el-radio-group v-model="lfScope" size="small" @change="loadLostFound">
             <el-radio-button label="public">公示栏</el-radio-button>
             <el-radio-button label="mine">我的发布</el-radio-button>
-            <el-radio-button v-if="auth.isAdmin" label="pending">待审核</el-radio-button>
+            <el-radio-button v-if="canLostFound" label="pending">待审核</el-radio-button>
           </el-radio-group>
           <el-button type="primary" @click="openLfDialog">发布申请</el-button>
           <!-- M-13：标题/描述/地点关键词走服务端 -->
@@ -255,7 +255,7 @@
             <span>地点：{{ item.location || '未填写' }}</span>
             <span>· 联系：{{ item.contact }}</span>
             <span v-if="item.review_remark" style="color: #b45309">· 审核意见：{{ item.review_remark }}</span>
-            <span v-if="lfScope === 'pending' || (auth.isAdmin && item.status === 'published')" class="notice-admin">
+            <span v-if="lfScope === 'pending' || (canLostFound && item.status === 'published')" class="notice-admin">
               <template v-if="item.status === 'pending_review'">
                 <el-button link type="success" size="small" @click="reviewLf(item, 'approve')">通过</el-button>
                 <el-button link type="danger" size="small" @click="reviewLf(item, 'reject')">驳回</el-button>
@@ -272,7 +272,7 @@
       </el-tab-pane>
 
       <!-- ================= 我的工单（N-01） ================= -->
-      <el-tab-pane label="我的工单" name="tickets">
+      <el-tab-pane v-if="!auth.isStaff || canTicket" label="我的工单" name="tickets">
         <div class="service-toolbar">
           <el-select v-model="ticketStatus" clearable placeholder="全部状态" style="width: 132px" @change="loadTickets">
             <el-option label="待受理" value="open" />
@@ -281,7 +281,7 @@
           </el-select>
           <el-button :loading="ticketLoading" @click="loadTickets">刷新</el-button>
           <el-button type="primary" @click="openTicketDialog">提工单</el-button>
-          <router-link v-if="auth.isAdmin" to="/admin/tickets">
+          <router-link v-if="canTicket" to="/admin/tickets">
             <el-button link type="primary">去工单处理台</el-button>
           </router-link>
           <span class="muted" style="font-size: 12px">
@@ -514,6 +514,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import {
@@ -538,8 +539,15 @@ import SecureImage from '../components/SecureImage.vue'
 import type { AvailabilityInfo, LocationItem, LostFoundItem, RepairItem, ReservationItem, TicketItem } from '../types'
 
 const auth = useAuthStore()
+const route = useRoute()
 const tab = ref('repairs')
 const saving = ref(false)
+
+/** 业务域权限：管理员恒通过，staff 按 staff_scope 放行（与后端 permissions.py 一致） */
+const canRepair = computed(() => auth.hasScope('repair'))
+const canReserve = computed(() => auth.hasScope('reservation'))
+const canLostFound = computed(() => auth.hasScope('lostfound'))
+const canTicket = computed(() => auth.hasScope('ticket'))
 
 // ---------------- 报修 ----------------
 const repairs = ref<RepairItem[]>([])
@@ -718,7 +726,7 @@ const visibleReservations = computed(() => {
   // 明确筛“已过期”时忽略折叠开关，否则会筛出空列表
   const includeExpired = showExpired.value || resFilterStatus.value === 'expired'
   let rows = includeExpired ? reservations.value : reservations.value.filter((r) => !r.is_expired)
-  if (!auth.isAdmin) return rows
+  if (!canReserve.value) return rows
 
   const kw = resKeyword.value.trim().toLowerCase()
   return rows.filter((r) => {
@@ -837,8 +845,8 @@ async function loadReservations() {
 }
 
 async function cancelReservation(row: ReservationItem) {
-  // 管理员代取消：必须填原因，学生会在“我的预约”看到这句话（相当于单人通知）
-  if (auth.isAdmin) {
+  // 管理员/业务处理人代取消：必须填原因，学生会在“我的预约”看到这句话（相当于单人通知）
+  if (canReserve.value) {
     cancelTarget.value = row
     cancelReason.value = ''
     cancelDialog.value = true
@@ -902,7 +910,7 @@ const LF_REJECT_PRESETS = [
 ]
 
 const lfTabLabel = computed(() =>
-  auth.isAdmin && pendingCount.value > 0
+  canLostFound.value && pendingCount.value > 0
     ? `失物招领（${pendingCount.value} 条待审）`
     : '失物招领',
 )
@@ -927,7 +935,7 @@ async function loadLostFound() {
   try {
     const keyword = lfKeyword.value.trim()
     lostFound.value = await fetchLostFound(lfScope.value, '', { keyword })
-    if (auth.isAdmin && lfScope.value !== 'pending') {
+    if (canLostFound.value && lfScope.value !== 'pending') {
       // 待审计数不受关键词影响，始终用全量
       const pending = await fetchLostFound('pending')
       pendingCount.value = pending.length
@@ -1126,7 +1134,12 @@ function onTabChange(name: string | number) {
 }
 
 onMounted(() => {
-  loadRepairs()
+  // 支持从菜单/落地页带上 ?tab=reservations 等参数直达对应页签
+  const wanted = String(route.query.tab || '')
+  if (['repairs', 'reservations', 'lostfound', 'tickets'].includes(wanted)) {
+    tab.value = wanted
+  }
+  onTabChange(tab.value)
 })
 </script>
 

@@ -55,6 +55,8 @@ def make_settings() -> Settings:
         graph_mode="mock",
         auth_required=False,
         dev_mode=True,
+        # 与 Settings.from_env 一致：ENABLE_DOCS 默认跟随 not AUTH_REQUIRED
+        docs_enabled=True,
     )
 
 

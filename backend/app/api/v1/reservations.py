@@ -59,6 +59,7 @@ def build_router(settings: Settings) -> APIRouter:
             settings,
             user_id=user.id,
             is_admin=user.is_admin,
+            can_manage=user.has_scope("reservation"),
             status=status,
             limit=limit,
             offset=offset,
@@ -100,7 +101,7 @@ def build_router(settings: Settings) -> APIRouter:
     @router.post(
         "/{reservation_id}/{action}",
         response_model=ReservationItem,
-        summary="预约流转（cancel=本人/管理员，fulfill、no_show=管理员）",
+        summary="预约流转（cancel=本人/管理员/业务处理人，fulfill、no_show=管理员或业务处理人）",
     )
     async def transition_api(
         reservation_id: int,
@@ -108,6 +109,12 @@ def build_router(settings: Settings) -> APIRouter:
         payload: ReservationTransition | None = None,
         user: AuthUser = Depends(current_user),
     ):
+        can_manage = user.has_scope("reservation")
+        # 处理人动作（履约/违约）按业务域判定；学生/无该域 staff 一律 403
+        if action in ("fulfill", "no_show") and not can_manage:
+            raise HTTPException(
+                status_code=403, detail="仅管理员或图书馆预约业务处理人可执行该操作"
+            )
         try:
             item = await asyncio.to_thread(
                 reservation_service.transition_reservation,
@@ -115,6 +122,7 @@ def build_router(settings: Settings) -> APIRouter:
                 reservation_id,
                 user.id,
                 is_admin=user.is_admin,
+                can_manage=can_manage,
                 action=action,
                 remark=(payload.remark if payload else ""),
             )

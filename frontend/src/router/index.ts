@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { hasScope, landingRoute } from '../utils/permissions'
 import { getToken, getUser } from '../utils/session'
 
 const router = createRouter({
@@ -58,7 +59,8 @@ const router = createRouter({
       path: '/admin/tickets',
       name: 'admin-tickets',
       component: () => import('../views/TicketAdminView.vue'),
-      meta: { title: '工单处理', requiresAdmin: true },
+      // 管理员或带 ticket 业务域的 staff 可进；看板/反馈暂保持仅管理员
+      meta: { title: '工单处理', requiresScope: 'ticket' },
     },
     {
       path: '/admin/feedback',
@@ -76,16 +78,21 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  const user = getUser()
   const loggedIn = !!getToken()
   if (to.meta.public) {
-    if (loggedIn && to.path === '/login') return { path: '/chat' }
+    if (loggedIn && to.path === '/login') return landingRoute(user)
     return true
   }
   if (!loggedIn) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
-  if (to.meta.requiresAdmin && getUser()?.role !== 'admin') {
-    return { path: '/chat' }
+  const deniedAdmin = !!to.meta.requiresAdmin && user?.role !== 'admin'
+  const deniedScope =
+    !!to.meta.requiresScope && !hasScope(user, String(to.meta.requiresScope))
+  if (deniedAdmin || deniedScope) {
+    // 权限不足时回落到该角色默认落地页（staff 回自己域的首个可用页面）
+    return landingRoute(user)
   }
   return true
 })

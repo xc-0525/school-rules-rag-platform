@@ -25,7 +25,7 @@ def build_router(settings: Settings) -> APIRouter:
 
     def ensure_feedback_admin(user: AuthUser) -> None:
         # 反馈工作台保持“仅系统管理员”，本轮不开放给 knowledge 业务域
-        ensure_feedback_admin(user)
+        ensure_admin(user)
 
     def _raise(exc: fb_service.FeedbackRuleError) -> None:
         # 内存模式没有 feedback 表，属于依赖未就绪，用 503 区别于业务规则 400

@@ -6,12 +6,12 @@
         <div class="muted">上传后自动解析「第X章 / 第N条」，写入 MySQL 元数据、Qdrant 向量和 Neo4j 图谱</div>
       </div>
       <div class="document-actions">
-        <template v-if="auth.isAdmin">
+        <template v-if="canManageDocs">
           <el-input v-model="title" placeholder="自定义标题（可选）" clearable style="width: 200px" />
           <el-checkbox v-model="replace">同名覆盖</el-checkbox>
           <el-button type="primary" :loading="uploading" @click="pickFile">上传文档</el-button>
         </template>
-        <el-tag v-else type="info" effect="plain">学生账号只读</el-tag>
+        <el-tag v-else type="info" effect="plain">当前账号只读</el-tag>
         <el-button :loading="loading" @click="load">刷新</el-button>
         <input
           ref="fileInput"
@@ -72,7 +72,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="created_at" label="上传时间" width="180" />
-      <el-table-column v-if="auth.isAdmin" label="操作" width="100" fixed="right">
+      <el-table-column v-if="canManageDocs" label="操作" width="100" fixed="right">
         <template #default="{ row }">
           <el-button link type="danger" :disabled="deletingId === row.id" @click="remove(row)">
             删除
@@ -94,6 +94,8 @@ import { useAuthStore } from '../stores/auth'
 import type { DocumentItem, UploadResult } from '../types'
 
 const auth = useAuthStore()
+/** 管理员或带 knowledge 业务域的 staff 可上传/删除文档 */
+const canManageDocs = computed(() => auth.hasScope('knowledge'))
 /** OCR 引擎状态（动态检测，避免写死“需要安装”误导） */
 const ocr = ref({ available: false, engine: '', hint: '', checked: false })
 const documents = ref<DocumentItem[]>([])
@@ -119,8 +121,8 @@ const replace = ref(true)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 function pickFile() {
-  if (!auth.isAdmin) {
-    ElMessage.warning('仅管理员可上传文档')
+  if (!canManageDocs.value) {
+    ElMessage.warning('仅管理员或知识库文档业务处理人可上传文档')
     return
   }
   fileInput.value?.click()
@@ -135,8 +137,8 @@ async function onFileChange(event: Event) {
 }
 
 async function upload(file: File) {
-  if (!auth.isAdmin) {
-    ElMessage.warning('仅管理员可上传文档')
+  if (!canManageDocs.value) {
+    ElMessage.warning('仅管理员或知识库文档业务处理人可上传文档')
     return
   }
   uploading.value = true
@@ -254,8 +256,8 @@ async function preview(row: DocumentItem) {
 }
 
 async function remove(row: DocumentItem) {
-  if (!auth.isAdmin) {
-    ElMessage.warning('仅管理员可删除文档')
+  if (!canManageDocs.value) {
+    ElMessage.warning('仅管理员或知识库文档业务处理人可删除文档')
     return
   }
   try {

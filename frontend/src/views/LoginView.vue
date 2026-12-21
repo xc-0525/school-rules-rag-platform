@@ -22,7 +22,7 @@
       <div class="login-card">
         <div class="login-eyebrow">WUT CAMPUS ASSISTANT</div>
         <h1 class="login-heading">登录</h1>
-        <div class="login-sub">使用学生或管理员账号进入系统</div>
+        <div class="login-sub">使用学生、业务处理人或管理员账号进入系统</div>
 
         <el-tabs v-model="mode" stretch class="login-tabs">
           <el-tab-pane label="登 录" name="login">
@@ -151,7 +151,13 @@ const registerForm = reactive({
 })
 
 function redirectAfterLogin() {
-  const redirect = (route.query.redirect as string) || '/chat'
+  const redirect = (route.query.redirect as string) || ''
+  // 没有指定回跳地址（或原本就是默认问答页）时，按角色进默认落地页：
+  // staff 进自己业务域的首个可用页面，学生/管理员进问答页
+  if (!redirect || redirect === '/chat') {
+    router.push(auth.landingRoute)
+    return
+  }
   router.push(redirect)
 }
 

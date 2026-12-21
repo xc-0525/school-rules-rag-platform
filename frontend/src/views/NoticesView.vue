@@ -8,8 +8,8 @@
         </div>
       </div>
       <div class="document-actions">
-        <el-button v-if="auth.isAdmin" type="primary" @click="openEditor()">发布公告</el-button>
-        <el-tag v-else type="info" effect="plain">学生账号只读</el-tag>
+        <el-button v-if="canManageNotice" type="primary" @click="openEditor()">发布公告</el-button>
+        <el-tag v-else type="info" effect="plain">当前账号只读</el-tag>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
     </div>
@@ -29,7 +29,7 @@
         @keyup.enter="load"
         @clear="load"
       />
-      <el-checkbox v-if="auth.isAdmin" v-model="includeExpired" @change="load">
+      <el-checkbox v-if="canManageNotice" v-model="includeExpired" @change="load">
         显示已结束
       </el-checkbox>
       <span v-if="hiddenCount > 0" class="restore-dismissed">
@@ -61,7 +61,7 @@
         <span v-if="item.expires_at">有效期至 {{ item.expires_at }}</span>
         <span v-else>长期有效</span>
         <span v-if="item.publisher">· 发布人 {{ item.publisher }}</span>
-        <span v-if="auth.isAdmin" class="notice-admin">
+        <span v-if="canManageNotice" class="notice-admin">
           <el-button link type="primary" size="small" @click="openEditor(item)">编辑</el-button>
           <el-button link type="danger" size="small" @click="remove(item)">删除</el-button>
         </span>
@@ -130,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -152,6 +152,8 @@ import type { NoticeCategoryOption, NoticeItem } from '../types'
 
 const route = useRoute()
 const auth = useAuthStore()
+/** 管理员或带 notice 业务域的 staff 可发布/编辑/删除 */
+const canManageNotice = computed(() => auth.hasScope('notice'))
 const notices = ref<NoticeItem[]>([])
 const categories = ref<NoticeCategoryOption[]>([])
 const category = ref('')

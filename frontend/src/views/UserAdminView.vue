@@ -23,6 +23,7 @@
           @change="reload"
         >
           <el-option label="管理员" value="admin" />
+          <el-option label="业务处理人" value="staff" />
           <el-option label="学生" value="student" />
         </el-select>
         <el-select
@@ -56,11 +57,29 @@
         </template>
       </el-table-column>
       <el-table-column prop="nickname" label="昵称" min-width="130" show-overflow-tooltip />
-      <el-table-column label="角色" width="100">
+      <el-table-column label="角色" width="110">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.role === 'admin' ? 'danger' : 'info'" effect="plain">
-            {{ row.role === 'admin' ? '管理员' : '学生' }}
+          <el-tag size="small" :type="roleTagType(row.role)" effect="plain">
+            {{ roleLabel(row.role) }}
           </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="业务域" min-width="190">
+        <template #default="{ row }">
+          <template v-if="row.role === 'staff'">
+            <el-tag
+              v-for="scope in scopesOfRow(row)"
+              :key="scope"
+              size="small"
+              effect="plain"
+              type="warning"
+              class="ua-scope-tag"
+            >
+              {{ scopeLabel(scope) }}
+            </el-tag>
+            <span v-if="!scopesOfRow(row).length" class="muted">未分配</span>
+          </template>
+          <span v-else class="muted">—</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
@@ -124,7 +143,24 @@
           <label>角色</label>
           <el-select v-model="editForm.role" :disabled="isSelf" style="width: 100%">
             <el-option label="学生" value="student" />
+            <el-option label="业务处理人" value="staff" />
             <el-option label="管理员" value="admin" />
+          </el-select>
+        </div>
+        <div v-if="editForm.role === 'staff'" class="ua-form-row">
+          <label>业务域</label>
+          <el-select
+            v-model="editForm.staff_scope"
+            multiple
+            placeholder="至少选择一个业务域"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="item in STAFF_SCOPE_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
           </el-select>
         </div>
         <div class="ua-form-row">
@@ -150,8 +186,11 @@
           <label>年级</label>
           <el-input v-model="editForm.grade" maxlength="16" placeholder="如：2024" />
         </div>
+        <div v-if="editForm.role === 'staff' && !isSelf" class="muted ua-tip">
+          业务处理人只能访问已分配业务域对应的页面与操作；保存后该用户已签发的登录凭证会立即失效，需重新登录。
+        </div>
         <div v-if="isSelf" class="muted ua-tip">
-          不能修改自己的角色与状态，避免把系统锁死在无人可管理的状态。
+          不能修改自己的角色、业务域与状态，避免把系统锁死在无人可管理的状态。
         </div>
       </div>
       <template #footer>
@@ -207,6 +246,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchAdminUsers, resetUserPassword, updateAdminUser } from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { STAFF_SCOPE_OPTIONS, scopeLabel, userScopes } from '../utils/permissions'
 import type { AdminUserItem } from '../types'
 
 const auth = useAuthStore()
@@ -230,11 +270,32 @@ const editing = ref<AdminUserItem | null>(null)
 const editForm = ref({
   nickname: '',
   role: 'student',
+  staff_scope: [] as string[],
   status: 1,
   education_level: 'unset',
   college: '',
   grade: '',
 })
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: '管理员',
+  staff: '业务处理人',
+  student: '学生',
+}
+
+function roleLabel(role: string): string {
+  return ROLE_LABELS[role] || role
+}
+
+function roleTagType(role: string): 'danger' | 'warning' | 'info' {
+  if (role === 'admin') return 'danger'
+  if (role === 'staff') return 'warning'
+  return 'info'
+}
+
+function scopesOfRow(row: AdminUserItem): string[] {
+  return userScopes({ role: row.role, staff_scope: row.staff_scope })
+}
 
 const EDUCATION_LABELS: Record<string, string> = {
   unset: '未设置',
@@ -325,6 +386,7 @@ function openEdit(row: AdminUserItem) {
   editForm.value = {
     nickname: row.nickname || '',
     role: row.role || 'student',
+    staff_scope: scopesOfRow(row),
     status: row.status ?? 1,
     education_level: row.education_level || 'unset',
     college: row.college || '',
@@ -339,6 +401,7 @@ async function submitEdit() {
   const payload: {
     nickname?: string
     role?: string
+    staff_scope?: string
     status?: number
     education_level?: string
     college?: string
@@ -349,10 +412,21 @@ async function submitEdit() {
     college: editForm.value.college.trim(),
     grade: editForm.value.grade.trim(),
   }
-  // 自己只改昵称：角色和状态后端也会拒绝，前端不发这两个字段
+  // 自己只改昵称：角色、业务域和状态后端也会拒绝，前端不发这些字段
   if (!isSelf.value) {
     payload.role = editForm.value.role
     payload.status = editForm.value.status
+    if (editForm.value.role === 'staff') {
+      if (!editForm.value.staff_scope.length) {
+        ElMessage.warning('业务处理人必须至少分配一个业务域')
+        return
+      }
+      // 按白名单顺序拼接，与后端 normalize_staff_scope 一致
+      const ordered = STAFF_SCOPE_OPTIONS.map((item) => item.value).filter((scope) =>
+        editForm.value.staff_scope.includes(scope),
+      )
+      payload.staff_scope = ordered.join(',')
+    }
   }
   saving.value = true
   try {
@@ -440,6 +514,10 @@ onMounted(load)
   margin-right: 8px;
   font-weight: 500;
   color: var(--ink);
+}
+
+.ua-scope-tag {
+  margin: 2px 4px 2px 0;
 }
 
 .ua-pager {
