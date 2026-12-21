@@ -410,17 +410,22 @@ def list_reservations(
     *,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
     status: str = "",
     limit: int = 50,
     offset: int = 0,
     date_from: str = "",
     date_to: str = "",
 ) -> list[dict[str, Any]]:
-    """M-12：透传 offset / date_from / date_to，默认值保持原有调用行为。"""
+    """M-12：透传 offset / date_from / date_to，默认值保持原有调用行为。
+
+    学生看自己的预约；管理员或 reservation 业务处理人（can_manage）看全部。
+    """
     return _list_reservations(
         settings,
         user_id=user_id,
         is_admin=is_admin,
+        can_manage=can_manage,
         status=status,
         limit=limit,
         offset=offset,
@@ -434,6 +439,7 @@ def _list_reservations(
     *,
     user_id: int = 0,
     is_admin: bool = False,
+    can_manage: bool = False,
     status: str = "",
     limit: int = 200,
     all_users: bool = False,
@@ -442,6 +448,7 @@ def _list_reservations(
     date_to: str = "",
 ) -> list[dict[str, Any]]:
     """M-12：新增 offset / date_from / date_to，默认值保持原有行为，返回结构仍为 list。"""
+    full_access = is_admin or can_manage
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
     date_from = (date_from or "").strip()
@@ -461,7 +468,7 @@ def _list_reservations(
             rows = [
                 dict(r)
                 for r in _mock_reservations
-                if (all_users or is_admin or r["user_id"] == user_id)
+                if (all_users or full_access or r["user_id"] == user_id)
                 and (not status or r["status"] == status)
                 and _in_range(r.get("res_date"))
             ]
@@ -480,7 +487,7 @@ def _list_reservations(
             .outerjoin(ReservableLocation, ReservableLocation.id == LocationReservation.location_id)
             .outerjoin(User, User.id == LocationReservation.user_id)
         )
-        if not (all_users or is_admin):
+        if not (all_users or full_access):
             query = query.filter(LocationReservation.user_id == user_id)
         if status:
             query = query.filter(LocationReservation.status == status)
@@ -523,10 +530,12 @@ def get_reservation(
     reservation_id: int,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
 ) -> dict[str, Any] | None:
+    full_access = is_admin or can_manage
     rows = _list_reservations(settings, user_id=user_id, is_admin=True, limit=200)
     for row in rows:
-        if row["id"] == reservation_id and (is_admin or row["user_id"] == user_id):
+        if row["id"] == reservation_id and (full_access or row["user_id"] == user_id):
             return row
     return None
 
@@ -537,13 +546,15 @@ def transition_reservation(
     actor_id: int,
     *,
     is_admin: bool,
+    can_manage: bool = False,
     action: str,
     remark: str = "",
 ) -> dict[str, Any]:
-    """reserved → cancelled（本人或管理员）/ fulfilled、no_show（管理员）。
+    """reserved → cancelled（本人或管理员/业务处理人）/ fulfilled、no_show（管理员或业务处理人）。
 
     cancel 时 remark 写入 cancel_reason，学生在“我的预约”能看到取消原因。
     """
+    full_access = is_admin or can_manage
     allowed = {
         "cancel": {"to": "cancelled", "admin_only": False},
         "fulfill": {"to": "fulfilled", "admin_only": True},
@@ -552,13 +563,13 @@ def transition_reservation(
     if action not in allowed:
         raise ReservationRuleError(f"不支持的操作：{action}")
     spec = allowed[action]
-    if spec["admin_only"] and not is_admin:
-        raise ReservationRuleError("仅管理员可执行该操作")
+    if spec["admin_only"] and not full_access:
+        raise ReservationRuleError("仅管理员或图书馆预约业务处理人可执行该操作")
 
     if not settings.mysql_url:
         with _mock_lock:
             row = next((r for r in _mock_reservations if r["id"] == reservation_id), None)
-            if row is None or (not is_admin and row["user_id"] != actor_id):
+            if row is None or (not full_access and row["user_id"] != actor_id):
                 return None  # type: ignore[return-value]
             if row["status"] not in ACTIVE_RESERVATION_STATUSES:
                 raise ReservationRuleError(f"当前状态为 {row['status']}，不能再变更")
@@ -573,7 +584,7 @@ def transition_reservation(
 
     with new_session(settings.mysql_url) as session:
         r = session.get(LocationReservation, reservation_id)
-        if r is None or (not is_admin and r.user_id != actor_id):
+        if r is None or (not full_access and r.user_id != actor_id):
             return None
         if r.status not in ACTIVE_RESERVATION_STATUSES:
             raise ReservationRuleError(f"当前状态为 {r.status}，不能再变更")
