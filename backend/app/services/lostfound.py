@@ -218,6 +218,7 @@ def list_items(
     *,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
     kind: str = "",
     scope: str = "public",
     older_than_hours: int = 0,
@@ -225,10 +226,11 @@ def list_items(
     offset: int = 0,
     keyword: str = "",
 ) -> list[dict[str, Any]]:
-    """scope：public=已发布（学生可见）/ mine=我的（含待审与驳回理由）/ pending=待审（管理员）。
+    """scope：public=已发布（学生可见）/ mine=我的（含待审与驳回理由）/ pending=待审（管理员/业务处理人）。
 
     M-13：新增 offset / keyword，默认值保持原有行为，返回结构仍是 list。
     """
+    full_access = is_admin or can_manage
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
     keyword = (keyword or "").strip().lower()
@@ -246,7 +248,7 @@ def list_items(
             rows = [
                 dict(r)
                 for r in _mock_items
-                if _match_scope(r, user_id, is_admin, scope, kind, older_than_hours)
+                if _match_scope(r, user_id, full_access, scope, kind, older_than_hours)
                 and _keyword_match(r)
             ]
         rows.sort(key=lambda r: (_parse_dt(r["created_at"]) or datetime.min, r["id"]), reverse=True)
@@ -336,14 +338,16 @@ def get_item(
     item_id: int,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
 ) -> dict[str, Any] | None:
-    """详情：已发布条目登录即可看；未发布的只有本人与管理员可见。"""
+    """详情：已发布条目登录即可看；未发布的只有本人、管理员与业务处理人可见。"""
+    full_access = is_admin or can_manage
     if not settings.mysql_url:
         with _mock_lock:
             row = next((dict(r) for r in _mock_items if r["id"] == item_id), None)
         if row is None:
             return None
-        if row["status"] not in PUBLIC_STATUSES and not is_admin and row["user_id"] != user_id:
+        if row["status"] not in PUBLIC_STATUSES and not full_access and row["user_id"] != user_id:
             return None
         return _decorate(row)
 
@@ -354,7 +358,7 @@ def get_item(
         r = session.get(LostFoundItem, item_id)
         if r is None:
             return None
-        if r.status not in PUBLIC_STATUSES and not is_admin and r.user_id != user_id:
+        if r.status not in PUBLIC_STATUSES and not full_access and r.user_id != user_id:
             return None
         return _decorate(
             {
@@ -433,13 +437,15 @@ def resolve_item(
     actor_id: int,
     *,
     is_admin: bool,
+    can_manage: bool = False,
 ) -> dict[str, Any]:
-    """发布人确认找回/归还 → resolved（终态）。管理员也可代操作。"""
+    """发布人确认找回/归还 → resolved（终态）。管理员或业务处理人也可代操作。"""
+    full_access = is_admin or can_manage
     now = datetime.now()
     if not settings.mysql_url:
         with _mock_lock:
             row = next((r for r in _mock_items if r["id"] == item_id), None)
-            if row is None or (not is_admin and row["user_id"] != actor_id):
+            if row is None or (not full_access and row["user_id"] != actor_id):
                 return None  # type: ignore[return-value]
             if row["status"] != "published":
                 raise LostFoundRuleError(f"当前状态为 {row['status']}，只有已发布的条目可确认解决")
@@ -452,7 +458,7 @@ def resolve_item(
 
     with new_session(settings.mysql_url) as session:
         r = session.get(LostFoundItem, item_id)
-        if r is None or (not is_admin and r.user_id != actor_id):
+        if r is None or (not full_access and r.user_id != actor_id):
             return None
         if r.status != "published":
             raise LostFoundRuleError(f"当前状态为 {r.status}，只有已发布的条目可确认解决")

@@ -49,7 +49,7 @@ def build_router(settings: Settings) -> APIRouter:
     async def list_api(
         kind: str = Query(default="", description="lost/found，留空全部"),
         scope: str = Query(
-            default="public", description="public=已发布 / mine=我的全部 / pending=待审（管理员）"
+            default="public", description="public=已发布 / mine=我的全部 / pending=待审（管理员/业务处理人）"
         ),
         older_than_hours: int = Query(default=0, ge=0, description="待审超过 N 小时（审批超时查询）"),
         keyword: str = Query(default="", description="标题/描述/地点关键词（M-13）"),
@@ -57,13 +57,14 @@ def build_router(settings: Settings) -> APIRouter:
         offset: int = Query(default=0, ge=0, description="分页偏移（M-13）"),
         user: AuthUser = Depends(current_user),
     ):
-        if scope == "pending" and not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可查看待审列表")
+        if scope == "pending" and not user.has_scope("lostfound"):
+            raise HTTPException(status_code=403, detail="仅管理员或失物招领业务处理人可查看待审列表")
         return await asyncio.to_thread(
             lostfound_service.list_items,
             settings,
             user_id=user.id,
             is_admin=user.is_admin,
+            can_manage=user.has_scope("lostfound"),
             kind=kind,
             scope=scope,
             older_than_hours=older_than_hours,
@@ -86,18 +87,25 @@ def build_router(settings: Settings) -> APIRouter:
     @router.get("/{item_id}", response_model=LostFoundItem, summary="详情")
     async def get_api(item_id: int, user: AuthUser = Depends(current_user)):
         item = await asyncio.to_thread(
-            lostfound_service.get_item, settings, item_id, user.id, user.is_admin
+            lostfound_service.get_item,
+            settings,
+            item_id,
+            user.id,
+            user.is_admin,
+            user.has_scope("lostfound"),
         )
         if item is None:
             raise HTTPException(status_code=404, detail="条目不存在")
         return item
 
     @router.post(
-        "/{item_id}/review", response_model=LostFoundItem, summary="审批（管理员：通过/驳回/下架）"
+        "/{item_id}/review",
+        response_model=LostFoundItem,
+        summary="审批（管理员或业务处理人：通过/驳回/下架）",
     )
     async def review_api(item_id: int, payload: LostFoundReview, user: AuthUser = Depends(current_user)):
-        if not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可审批")
+        if not user.has_scope("lostfound"):
+            raise HTTPException(status_code=403, detail="仅管理员或失物招领业务处理人可审批")
         try:
             item = await asyncio.to_thread(
                 lostfound_service.review_item,
@@ -114,7 +122,9 @@ def build_router(settings: Settings) -> APIRouter:
         return item
 
     @router.post(
-        "/{item_id}/resolve", response_model=LostFoundItem, summary="确认找回/归还（发布人或管理员）"
+        "/{item_id}/resolve",
+        response_model=LostFoundItem,
+        summary="确认找回/归还（发布人或管理员/业务处理人）",
     )
     async def resolve_api(item_id: int, user: AuthUser = Depends(current_user)):
         try:
@@ -124,6 +134,7 @@ def build_router(settings: Settings) -> APIRouter:
                 item_id,
                 user.id,
                 is_admin=user.is_admin,
+                can_manage=user.has_scope("lostfound"),
             )
         except lostfound_service.LostFoundRuleError as exc:
             raise _map_rule(exc, 400) from exc
