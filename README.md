@@ -66,8 +66,24 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_frontend.ps1
 
 > 单端口模式需要先构建一次前端：`cd frontend; npm run build`（已构建过可跳过）；
 > 后端会把 `frontend/dist` 挂到 `8000`，`/api`、`/docs`、`/health` 仍然照常可用。
-> 若本机因安全软件拦截 esbuild 导致 `npm run build` 失败（`remove ...: Access is denied`），可只用开发模式：`npm run dev` 起 5173，接口代理到 8000。
+> 若 `npm run build` 报 `[vite:esbuild-transpile] remove ...: Access is denied`（火绒 / 电脑管家会拦截临时目录里文件的删除），
+> 把临时目录换到仓库内再构建即可（构建完可删掉 `.tmpbuild`）：
+> `cd frontend; $env:TEMP="$PWD\.tmpbuild"; $env:TMP=$env:TEMP; npm run build`
+> 注意：vite 构建开始时会先清空 `dist/`，构建失败就会留下**空目录**，此时 8000 根路径只会返回接口信息 JSON。
 > 不设置 `SERVE_FRONTEND=1` 时，`http://127.0.0.1:8000/` 仍返回后端信息 JSON。
+
+> **本地 nginx 单入口（http://localhost，80 端口）**：静态页由 nginx 容器托管，
+> `/api`、`/health`、`/docs` 反向代理到宿主机 8000，复用本机 MySQL / Neo4j / Qdrant 的现有数据（不另起空库）。
+> 配置文件是 [`frontend/nginx.local.conf`](frontend/nginx.local.conf)，首次需 `docker pull nginx:1.27-alpine`（约 50MB）。启动/重建容器：
+>
+> ```powershell
+> docker rm -f school-rules-nginx 2>$null
+> docker run -d --name school-rules-nginx --restart unless-stopped -p 80:80 --add-host=host.docker.internal:host-gateway -v "${PWD}\frontend\dist:/usr/share/nginx/html:ro" -v "${PWD}\frontend\nginx.local.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine
+> ```
+>
+> 装/改前端后执行 `npm run build` 即可，无需重建容器（dist 是挂载进去的）。
+> `docker-compose.yml` 那套是完整生产栈（自带 mysql/neo4j/qdrant 容器和空数据卷，需要根目录 `.env` 与 `models/`），
+> 本机日常演示用「start_backend.ps1 + 上面的 nginx 容器」即可。
 
 > 手动启动：`cd backend; uvicorn app.main:app --port 8000`（默认 mock 模式，秒起，适合离线兜底）。
 > 实际演示用 `start_backend.ps1` 时会自动设置 `AUTH_REQUIRED=1`（所有业务接口需带 Bearer token）。

@@ -51,6 +51,8 @@ $env:VECTOR_MODE = 'qdrant'
 $env:GRAPH_MODE = 'neo4j'
 $env:AUTH_REQUIRED = '1'
 $env:SERVE_FRONTEND = '1'
+# Local demo: keep /docs reachable even though AUTH_REQUIRED=1 (docs are off by default then).
+$env:ENABLE_DOCS = '1'
 $env:EMBEDDING_MODEL_PATH = $ModelPath
 $env:QDRANT_PATH = 'data/qdrant'
 $env:NEO4J_URI = 'bolt://127.0.0.1:7687'
@@ -63,6 +65,7 @@ Write-Host "VECTOR_MODE  = $env:VECTOR_MODE" -ForegroundColor DarkGray
 Write-Host "GRAPH_MODE   = $env:GRAPH_MODE" -ForegroundColor DarkGray
 Write-Host "AUTH_REQUIRED= $env:AUTH_REQUIRED" -ForegroundColor DarkGray
 Write-Host "SERVE_FRONTEND=$env:SERVE_FRONTEND" -ForegroundColor DarkGray
+Write-Host "ENABLE_DOCS  =$env:ENABLE_DOCS" -ForegroundColor DarkGray
 Write-Host "NEO4J_URI    = $env:NEO4J_URI" -ForegroundColor DarkGray
 
 if ($env:SERVE_FRONTEND -eq '1' -and -not (Test-Path (Join-Path $RepoRoot 'frontend\dist\index.html'))) {

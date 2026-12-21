@@ -229,12 +229,14 @@ def list_tickets(
     *,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
     status: str = "",
     keyword: str = "",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """返回 (items, total)。学生只看本人，管理员看全部。"""
+    """返回 (items, total)。学生只看本人，管理员/工单业务处理人看全部。"""
+    full_access = is_admin or can_manage
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
     status = (status or "").strip()
@@ -248,7 +250,7 @@ def list_tickets(
             rows = [
                 dict(r)
                 for r in _mock_tickets.values()
-                if (is_admin or r["user_id"] == user_id)
+                if (full_access or r["user_id"] == user_id)
                 and (not status or r["status"] == status)
                 and (not keyword or _match_keyword(r, keyword))
             ]
@@ -262,7 +264,7 @@ def list_tickets(
 
     with new_session(settings.mysql_url) as session:
         query = session.query(Ticket)
-        if not is_admin:
+        if not full_access:
             query = query.filter(Ticket.user_id == user_id)
         if status:
             query = query.filter(Ticket.status == status)
@@ -326,15 +328,17 @@ def get_ticket(
     ticket_id: int,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
 ) -> dict[str, Any] | None:
     """详情：学生只能看自己的；看不到别人的返回 None（不暴露存在性）。"""
+    full_access = is_admin or can_manage
     if not settings.mysql_url:
         with _mock_lock:
             row = _mock_tickets.get(int(ticket_id))
             row = dict(row) if row else None
         if row is None:
             return None
-        if not is_admin and row["user_id"] != user_id:
+        if not full_access and row["user_id"] != user_id:
             return None
         return _decorate(row)
 
@@ -345,7 +349,7 @@ def get_ticket(
         r = session.get(Ticket, int(ticket_id))
         if r is None:
             return None
-        if not is_admin and int(r.user_id) != user_id:
+        if not full_access and int(r.user_id) != user_id:
             return None
         names = _usernames(session, {int(r.user_id)})
         return _decorate(_row_dict(r, names.get(int(r.user_id))))
@@ -360,12 +364,13 @@ def transition_ticket(
     actor_id: int,
     *,
     is_admin: bool,
+    can_manage: bool = False,
     action: str,
     remark: str = "",
 ) -> dict[str, Any] | None:
     """受理 / 记录进展 / 关闭。
 
-    - 仅管理员可流转；非管理员抛 TicketPermissionError（HTTP 403）；
+    - 仅管理员或 ticket 业务处理人可流转；否则抛 TicketPermissionError（HTTP 403）；
     - 目标不存在或无权查看返回 None（HTTP 404）；
     - 非法流转、备注不合规抛 TicketRuleError（HTTP 400）。
     """
@@ -373,8 +378,8 @@ def transition_ticket(
     spec = TICKET_ACTIONS.get(action)
     if spec is None:
         raise TicketRuleError(f"不支持的操作：{action or '(空)'}")
-    if not is_admin:
-        raise TicketPermissionError("仅管理员可流转工单")
+    if not (is_admin or can_manage):
+        raise TicketPermissionError("仅管理员或工单业务处理人可流转工单")
 
     remark = (remark or "").strip()
     if action == "close":

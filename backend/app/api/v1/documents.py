@@ -34,6 +34,7 @@ from app.schemas.document import (
     DocumentUploadResponse,
     UploadTextRequest,
 )
+from app.core.permissions import ensure_scope
 from app.services.auth import AuthUser, build_current_user_dependency
 from app.services.ingestion import GraphUnavailableError, RulesIngestor
 from app.services.ocr_parser import OCRUnavailableError, ocr_pdf_bytes
@@ -136,19 +137,15 @@ def build_router(services: Any, settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["文档"])
     current_user = build_current_user_dependency(settings)
 
-    def ensure_admin(user: AuthUser) -> None:
-        """上传/删除文档仅管理员可操作。
+    def ensure_knowledge(user: AuthUser) -> None:
+        """上传/删除文档需要 knowledge 业务域（admin 恒通过）。
 
         P0-1 修复：旧实现写作 `if settings.auth_required and (...)`，
         在 AUTH_REQUIRED=0（手动 uvicorn 启动）时会直接放行，等于把知识库
         的写权限开放给任何人。现在与鉴权开关解耦：只要不是显式的 DEV_MODE，
-        就必须是 admin。
+        就必须有 knowledge 业务域。
         """
-        if settings.dev_mode:
-            # 本地/测试模式：允许匿名联调，但身份记为 anonymous（不再写 user_id=1）
-            return
-        if not user.is_admin:
-            raise HTTPException(status_code=403, detail="仅管理员可管理校规文档")
+        ensure_scope(user, "knowledge", settings, dev_bypass=True)
 
     def require_mysql() -> None:
         if not settings.mysql_url:
@@ -320,7 +317,7 @@ def build_router(services: Any, settings: Settings) -> APIRouter:
     async def upload_document(
         payload: UploadTextRequest, user: AuthUser = Depends(current_user)
     ):
-        ensure_admin(user)
+        ensure_knowledge(user)
         safe_name = Path(payload.filename or "").name
         suffix = Path(safe_name).suffix.lower()
 
@@ -355,7 +352,7 @@ def build_router(services: Any, settings: Settings) -> APIRouter:
             replace: bool = Form(default=True),
             user: AuthUser = Depends(current_user),
         ):
-            ensure_admin(user)
+            ensure_knowledge(user)
             raw = await file.read()
             return await _ingest_upload(
                 raw, Path(file.filename or "upload").name, title, replace, user
@@ -380,7 +377,7 @@ def build_router(services: Any, settings: Settings) -> APIRouter:
         20MB 的 PDF 峰值能到 100MB 以上。这里改成边收边写：内存占用与文件大小
         无关，且累计超限立刻中止并删除半成品。
         """
-        ensure_admin(user)  # 先鉴权再读 body，未授权请求不会写磁盘
+        ensure_knowledge(user)  # 先鉴权再读 body，未授权请求不会写磁盘
 
         safe_name = Path(filename or "").name
         suffix = Path(safe_name).suffix.lower()
@@ -537,7 +534,7 @@ def build_router(services: Any, settings: Settings) -> APIRouter:
     async def delete_document(
         document_id: int, user: AuthUser = Depends(current_user)
     ):
-        ensure_admin(user)
+        ensure_knowledge(user)
         require_real_ingestion()
         data = await asyncio.to_thread(_get_document_sync, settings.mysql_url, document_id)
         if data is None:

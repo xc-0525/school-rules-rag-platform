@@ -281,17 +281,19 @@ def list_repairs(
     *,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
     status: str = "",
     limit: int = 50,
     offset: int = 0,
     keyword: str = "",
     building: str = "",
 ) -> list[dict[str, Any]]:
-    """学生看自己的申请，管理员看全部。
+    """学生看自己的申请，管理员/报修业务处理人看全部。
 
     M-11：新增 offset / keyword / building 三个可选参数，默认值保持原有行为，
     返回结构仍是 list（不改成 {items,total}），前端与既有调用无需改动。
     """
+    full_access = is_admin or can_manage
     limit = max(1, min(int(limit or 50), 200))
     offset = max(0, int(offset or 0))
     keyword = (keyword or "").strip().lower()
@@ -312,7 +314,7 @@ def list_repairs(
             rows = [
                 dict(r)
                 for r in _mock_repairs
-                if (is_admin or r["user_id"] == user_id)
+                if (full_access or r["user_id"] == user_id)
                 and (not status or r["status"] == status)
                 and _match(r)
             ]
@@ -326,7 +328,7 @@ def list_repairs(
 
     with new_session(settings.mysql_url) as session:
         query = session.query(RepairRequest)
-        if not is_admin:
+        if not full_access:
             query = query.filter(RepairRequest.user_id == user_id)
         if status:
             query = query.filter(RepairRequest.status == status)
@@ -371,14 +373,16 @@ def get_repair(
     repair_id: int,
     user_id: int,
     is_admin: bool,
+    can_manage: bool = False,
 ) -> dict[str, Any] | None:
     """详情：学生只能看自己的（看不到别人的返回 None，避免暴露存在性）。"""
+    full_access = is_admin or can_manage
     if not settings.mysql_url:
         with _mock_lock:
             row = next((dict(r) for r in _mock_repairs if r["id"] == repair_id), None)
         if row is None:
             return None
-        if not is_admin and row["user_id"] != user_id:
+        if not full_access and row["user_id"] != user_id:
             return None
         return _decorate(row)
 
@@ -389,7 +393,7 @@ def get_repair(
         r = session.get(RepairRequest, repair_id)
         if r is None:
             return None
-        if not is_admin and r.user_id != user_id:
+        if not full_access and r.user_id != user_id:
             return None
         return _decorate(
             {
@@ -416,16 +420,18 @@ def transition_repair(
     actor_id: int,
     *,
     is_admin: bool,
+    can_manage: bool = False,
     action: str,
     remark: str = "",
 ) -> dict[str, Any]:
     """状态流转。
 
     action ∈ {process, complete, close, cancel}：
-    - 管理员：process / complete / close（任意阶段可关单，需附原因）；
+    - 管理员 / repair 业务处理人：process / complete / close（任意阶段可关单，需附原因）；
     - 学生：仅能 cancel 自己 pending 的申请（还没被受理前）。
     非法流转抛 RepairRuleError（HTTP 400），目标条目不存在/无权 → None（HTTP 404）。
     """
+    full_access = is_admin or can_manage
     allowed_actions: dict[str, dict[str, Any]] = {
         "process": {"from": "pending", "to": "processing", "admin_only": True},
         "complete": {"from": "processing", "to": "completed", "admin_only": True},
@@ -435,8 +441,8 @@ def transition_repair(
     if action not in allowed_actions:
         raise RepairRuleError(f"不支持的操作：{action}")
     spec = allowed_actions[action]
-    if spec["admin_only"] and not is_admin:
-        raise RepairRuleError("仅管理员可执行该操作")
+    if spec["admin_only"] and not full_access:
+        raise RepairRuleError("仅管理员或报修业务处理人可执行该操作")
     # M-15：process / complete 也要写处理说明——否则学生只看到状态变了，不知道为什么
     if action in {"process", "complete", "close"} and len(remark.strip()) < 5:
         raise RepairRuleError(
@@ -449,11 +455,11 @@ def transition_repair(
             row = next((r for r in _mock_repairs if r["id"] == repair_id), None)
             if row is None:
                 return None  # type: ignore[return-value]
-            if not is_admin and row["user_id"] != actor_id:
+            if not full_access and row["user_id"] != actor_id:
                 return None  # type: ignore[return-value]
             _check_transition(row, spec, action)
             row["status"] = spec["to"]
-            row["handler_id"] = actor_id if is_admin else row["handler_id"]
+            row["handler_id"] = actor_id if full_access else row["handler_id"]
             if remark.strip():
                 row["handler_remark"] = remark.strip()[:4000]
             row["updated_at"] = now
@@ -466,7 +472,7 @@ def transition_repair(
         r = session.get(RepairRequest, repair_id)
         if r is None:
             return None
-        if not is_admin and r.user_id != actor_id:
+        if not full_access and r.user_id != actor_id:
             return None
         probe = {
             "status": r.status,
@@ -474,7 +480,7 @@ def transition_repair(
         }
         _check_transition(probe, spec, action)
         r.status = spec["to"]
-        if is_admin:
+        if full_access:
             r.handler_id = actor_id
         if remark.strip():
             r.handler_remark = remark.strip()[:4000]

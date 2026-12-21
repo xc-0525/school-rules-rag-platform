@@ -81,6 +81,9 @@ class Settings:
 
     # ---- 单端口演示：后端直接托管 frontend/dist（需先 npm run build）----
     serve_frontend: bool = False
+    # 本地演示（ENABLE_DOCS=1）时显式开放 /docs、/redoc、/openapi.json；
+    # 默认跟随 auth_required：开启鉴权即关闭文档，避免公网枚举接口。
+    docs_enabled: bool = False
 
     # ---- 编排参数（图引擎的循环/步数上限）----
     max_steps: int = 24
@@ -172,6 +175,7 @@ class Settings:
             rate_limit_per_day=_env_int("RATE_LIMIT_PER_DAY", 300),
             rate_limit_concurrent=_env_int("RATE_LIMIT_CONCURRENT", 1),
             serve_frontend=_env_flag("SERVE_FRONTEND", False),
+            docs_enabled=_env_flag("ENABLE_DOCS", not _env_flag("AUTH_REQUIRED", True)),
             max_steps=_env_int("MAX_STEPS", 24),
             max_retrieval_rounds=_env_int("MAX_RETRIEVAL_ROUNDS", 2),
             max_regen=_env_int("MAX_REGEN", 1),

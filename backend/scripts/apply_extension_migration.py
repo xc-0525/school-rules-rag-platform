@@ -36,6 +36,18 @@ def column_exists(session, table: str, column: str) -> bool:
     return bool(row)
 
 
+def column_type(session, table: str, column: str) -> str:
+    """取列的 COLUMN_TYPE（ENUM 扩值判断用：只有 MODIFY 才能加枚举值）。"""
+    row = session.execute(
+        text(
+            "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+        ),
+        {"t": table, "c": column},
+    ).scalar()
+    return str(row or "")
+
+
 def index_exists(session, table: str, index: str) -> bool:
     row = session.execute(
         text(
@@ -87,6 +99,23 @@ COLUMNS: list[tuple[str, str, str, str]] = [
      "ALTER TABLE feedback ADD COLUMN handled_at DATETIME NULL DEFAULT NULL"),
     ("N-25 反馈处理备注", "feedback", "handle_remark", "column",
      "ALTER TABLE feedback ADD COLUMN handle_remark VARCHAR(500) NULL DEFAULT NULL"),
+    ("角色分权 业务域", "users", "staff_scope", "column",
+     "ALTER TABLE users ADD COLUMN staff_scope VARCHAR(128) NOT NULL DEFAULT '' "
+     "COMMENT 'repair/ticket/reservation/lostfound/notice/knowledge 逗号分隔'"),
+]
+
+# ENUM 扩值：现有脚本只处理"缺列才加"，枚举加值属于 MODIFY，必须单独判断。
+# (说明, 表, 列, COLUMN_TYPE 必须包含的片段, DDL)
+ENUM_MODIFIES: list[tuple[str, str, str, str, str]] = [
+    (
+        "角色分权 role 增加 staff",
+        "users",
+        "role",
+        "'staff'",
+        "ALTER TABLE users MODIFY COLUMN role ENUM('student','staff','admin') "
+        "NOT NULL DEFAULT 'student' "
+        "COMMENT '角色：student=学生 staff=业务处理人 admin=管理员'",
+    ),
 ]
 
 INDEXES: list[tuple[str, str, str]] = [
@@ -131,6 +160,22 @@ def main() -> int:
 
     applied = 0
     with new_session(settings.mysql_url) as session:
+        # 枚举扩值先做：staff_scope 依赖 staff 角色能被写入
+        for label, table, column, token, ddl in ENUM_MODIFIES:
+            if not table_exists(session, table):
+                print(f"跳过 {label}：表 {table} 不存在")
+                continue
+            current = column_type(session, table, column)
+            if not current:
+                print(f"跳过 {label}：列 {table}.{column} 不存在")
+                continue
+            if token in current:
+                continue
+            print(f"~ {label}：{table}.{column} ({current} → 含 {token})")
+            if not args.dry_run:
+                session.execute(text(ddl))
+            applied += 1
+
         for label, table, name, kind, ddl in COLUMNS:
             if kind != "column":
                 continue
