@@ -50,6 +50,19 @@ class UserUpdateRequest(BaseModel):
     grade: str | None = None
 
 
+class UserCreateRequest(BaseModel):
+    """管理员新建账号：可直接创建业务处理人并一次性分配业务域。"""
+
+    username: str = ""
+    password: str = ""
+    nickname: str = ""
+    role: str = "student"
+    staff_scope: str = ""
+    education_level: str | None = None
+    college: str | None = None
+    grade: str | None = None
+
+
 class ResetPasswordRequest(BaseModel):
     """重置密码（管理员代改，无需旧密码）。"""
 

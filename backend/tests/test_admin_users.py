@@ -222,6 +222,73 @@ class AdminUsersApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404, response.text)
 
+    # ---------------- 新建账号 ----------------
+    def test_create_staff_user_and_login(self) -> None:
+        resp = self.client.post(
+            "/api/v1/admin/users",
+            headers=self.admin_headers,
+            json={
+                "username": "uitest_newstaff",
+                "password": "NewStaff-Pass-2026!",
+                "nickname": "新业务员",
+                "role": "staff",
+                "staff_scope": "notice, ticket ,ticket",
+            },
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+        body = resp.json()
+        self.assertEqual(body["username"], "uitest_newstaff")
+        self.assertEqual(body["role"], "staff")
+        self.assertEqual(body["staff_scope"], "ticket,notice")
+        self.assertNotIn("password", body)
+
+        login = self.client.post(
+            "/api/v1/auth/login",
+            json={"username": "uitest_newstaff", "password": "NewStaff-Pass-2026!"},
+        )
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(login.json()["user"]["role"], "staff")
+        self.assertEqual(login.json()["user"]["staff_scope"], "ticket,notice")
+
+    def test_create_user_validation(self) -> None:
+        base = {
+            "username": "uitest_created",
+            "password": "NewStaff-Pass-2026!",
+            "role": "staff",
+            "staff_scope": "ticket",
+        }
+        cases = [
+            ("业务处理人必须至少分配一个业务域", {**base, "staff_scope": " , "}),
+            ("非法业务域", {**base, "staff_scope": "root"}),
+            ("学生不能分配业务域", {**base, "role": "student"}),
+            ("非法用户名", {**base, "username": "ab"}),
+            ("弱密码", {**base, "password": "12345678"}),
+            ("非法角色", {**base, "role": "root"}),
+        ]
+        for label, payload in cases:
+            with self.subTest(label=label):
+                resp = self.client.post(
+                    "/api/v1/admin/users", headers=self.admin_headers, json=payload
+                )
+                self.assertEqual(resp.status_code, 400, resp.text)
+
+        ok = self.client.post("/api/v1/admin/users", headers=self.admin_headers, json=base)
+        self.assertEqual(ok.status_code, 201, ok.text)
+        dup = self.client.post("/api/v1/admin/users", headers=self.admin_headers, json=base)
+        self.assertEqual(dup.status_code, 409, dup.text)
+
+    def test_student_cannot_create_user(self) -> None:
+        resp = self.client.post(
+            "/api/v1/admin/users",
+            headers=self.student_headers,
+            json={
+                "username": "uitest_hack",
+                "password": "NewStaff-Pass-2026!",
+                "role": "admin",
+            },
+        )
+        self.assertEqual(resp.status_code, 403, resp.text)
+
     # ---------------- 业务处理人（staff）业务域 ----------------
     def test_assign_staff_scope_normalizes_and_revokes_old_token(self) -> None:
         staff_id = create_user(STAFF_NAME, "staff", staff_scope="ticket")

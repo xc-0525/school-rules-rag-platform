@@ -144,6 +144,99 @@ def _active_admin_count(session: Any, exclude_id: int | None = None) -> int:
     return int(session.execute(stmt).scalar() or 0)
 
 
+def create_user(
+    settings: Settings,
+    *,
+    username: str,
+    password: str,
+    nickname: str = "",
+    role: str = "student",
+    staff_scope: str = "",
+    education_level: str | None = None,
+    college: str | None = None,
+    grade: str | None = None,
+) -> dict[str, Any]:
+    """管理员新建账号（可建业务处理人并一次性分配业务域）。
+
+    与自助注册/重置密码共用用户名与密码策略；账号只增不改名，绝不返回 password。
+    """
+    _require_mysql(settings)
+
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core.password_policy import PasswordPolicyError, validate_password
+    from app.core.security import hash_password
+    from app.db.models import User
+    from app.db.session import new_session
+    from app.services.auth import USERNAME_PATTERN
+    from app.services.profile import ProfileError, normalize_education
+
+    username = (username or "").strip()
+    if not USERNAME_PATTERN.match(username):
+        raise UserAdminError(400, "用户名需为 3-20 位字母、数字或下划线")
+    if username == (settings.anonymous_username or "anonymous"):
+        raise UserAdminError(409, "该用户名不可用")
+
+    role = (role or "student").strip()
+    if role not in USER_ROLES:
+        raise UserAdminError(400, f"角色只能是 {' / '.join(USER_ROLES)}")
+    scope = normalize_staff_scope(staff_scope)
+    if role == "staff" and not scope:
+        raise UserAdminError(400, "业务处理人必须至少分配一个业务域")
+    if role != "staff" and scope:
+        raise UserAdminError(400, "只有业务处理人（staff）可分配业务域")
+
+    try:
+        validate_password(password)
+    except PasswordPolicyError as exc:
+        raise UserAdminError(400, str(exc)) from exc
+
+    nickname = (nickname or "").strip() or username
+    if len(nickname) > 50:
+        raise UserAdminError(400, "昵称不能超过 50 个字符")
+    try:
+        education = (
+            normalize_education(education_level) if education_level else "unset"
+        )
+    except ProfileError as exc:
+        raise UserAdminError(400, str(exc)) from exc
+    college = (college or "").strip() or None
+    if college and len(college) > 64:
+        raise UserAdminError(400, "学院名称不能超过 64 个字符")
+    grade = (grade or "").strip() or None
+    if grade and len(grade) > 16:
+        raise UserAdminError(400, "年级不能超过 16 个字符")
+
+    try:
+        with new_session(settings.mysql_url) as session:
+            exists = session.execute(
+                select(User.id).where(User.username == username)
+            ).scalar_one_or_none()
+            if exists is not None:
+                raise UserAdminError(409, "用户名已存在")
+            target = User(
+                username=username,
+                password=hash_password(password),
+                nickname=nickname,
+                role=role,
+                staff_scope=scope if role in ("staff", "admin") else "",
+                status=1,
+                education_level=education,
+                college=college,
+                grade=grade,
+                updated_at=datetime.now(),
+            )
+            session.add(target)
+            session.commit()
+            session.refresh(target)
+            return _row_to_dict(target)
+    except UserAdminError:
+        raise
+    except IntegrityError as exc:  # 并发创建同名账号
+        raise UserAdminError(409, "用户名已存在") from exc
+
+
 def update_user(
     settings: Settings,
     *,

@@ -15,7 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import Settings
 from app.core.permissions import ensure_admin
-from app.schemas.user import ResetPasswordRequest, UserPage, UserUpdateRequest
+from app.schemas.user import (
+    ResetPasswordRequest,
+    UserCreateRequest,
+    UserPage,
+    UserUpdateRequest,
+)
 from app.services import users as user_service
 from app.services.auth import AuthUser, build_current_user_dependency
 
@@ -56,6 +61,37 @@ def build_router(settings: Settings) -> APIRouter:
             )
         except user_service.UserAdminError as exc:
             raise _translate(exc) from exc
+
+    @router.post("/users", status_code=201, summary="新建用户账号（仅管理员）")
+    async def create_user_api(
+        payload: UserCreateRequest,
+        user: AuthUser = Depends(current_user),
+    ):
+        _ensure_admin(user)
+        try:
+            result = await asyncio.to_thread(
+                lambda: user_service.create_user(
+                    settings,
+                    username=payload.username,
+                    password=payload.password,
+                    nickname=payload.nickname,
+                    role=payload.role,
+                    staff_scope=payload.staff_scope,
+                    education_level=payload.education_level,
+                    college=payload.college,
+                    grade=payload.grade,
+                )
+            )
+        except user_service.UserAdminError as exc:
+            raise _translate(exc) from exc
+        logger.info(
+            "管理员新建用户 actor=%s username=%s role=%s scope=%s",
+            user.id,
+            result.get("username"),
+            result.get("role"),
+            result.get("staff_scope"),
+        )
+        return result
 
     @router.patch("/users/{user_id}", summary="修改用户昵称/角色/状态/身份画像（仅管理员）")
     async def update_user_api(
